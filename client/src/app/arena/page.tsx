@@ -8,18 +8,19 @@ import {
   CheckCircle2,
   Code2,
   ExternalLink,
+  Plus,
   RefreshCw,
   Search,
   Settings2,
   Shield,
   Sparkles,
   Trophy,
-  Video,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useApp } from '@/components/Providers';
 import { Badge, Skeleton } from '@/components/ui/Badge';
 import { AvatarGlyph } from '@/components/ui/AvatarGlyph';
+import { BottomSheet } from '@/components/ui/BottomSheet';
 
 interface ArenaOverview {
   todayAssignment: {
@@ -106,6 +107,15 @@ export default function ProblemArenaPage() {
   const [weekFilter, setWeekFilter] = useState('ALL');
   const [fromDate, setFromDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [days, setDays] = useState(5);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [pTitle, setPTitle] = useState('');
+  const [pUrl, setPUrl] = useState('');
+  const [pDifficulty, setPDifficulty] = useState<'EASY' | 'MEDIUM' | 'HARD' | 'UNKNOWN'>('MEDIUM');
+  const [pTopic, setPTopic] = useState('');
+  const [pWeek, setPWeek] = useState('');
+  const [pAssignDate, setPAssignDate] = useState('');
+  const [pMemberId, setPMemberId] = useState('');
+  const [pExportSheet, setPExportSheet] = useState(true);
   const [previewData, setPreviewData] = useState<{
     previewDays: Array<{
       date: string;
@@ -150,6 +160,49 @@ export default function ProblemArenaPage() {
         reviews: LeaderboardRow[];
       }>('/arena/leaderboards'),
     enabled: tab === 'standings',
+  });
+
+  const rosterQuery = useQuery({
+    queryKey: ['rotation', 'roster'],
+    queryFn: () =>
+      apiFetch<{ members: Array<{ id: string; displayName: string; isActive: boolean }> }>(
+        '/rotation/roster',
+      ),
+    enabled: Boolean(isStaff && createOpen),
+  });
+
+  const createProblem = useMutation({
+    mutationFn: () =>
+      apiFetch<{
+        problem: { id: string; title: string };
+        sheetExport: { exported: boolean; message: string } | null;
+      }>('/arena/problems', {
+        method: 'POST',
+        json: {
+          title: pTitle.trim(),
+          externalUrl: pUrl.trim() || null,
+          difficulty: pDifficulty,
+          topic: pTopic.trim() || null,
+          weekLabel: pWeek.trim() || null,
+          assignmentDate: pAssignDate || null,
+          assignedMemberId: pMemberId || null,
+          exportToSheet: pExportSheet,
+        },
+      }),
+    onSuccess: async (res) => {
+      toast(
+        res.sheetExport ? `${res.problem.title} created. ${res.sheetExport.message}` : `Created "${res.problem.title}"!`,
+        'success',
+      );
+      setCreateOpen(false);
+      setPTitle('');
+      setPUrl('');
+      setPTopic('');
+      setPAssignDate('');
+      setPMemberId('');
+      await queryClient.invalidateQueries({ queryKey: ['arena'] });
+    },
+    onError: (err: Error) => toast(err.message, 'error'),
   });
 
   const syncDryRun = useMutation({
@@ -210,15 +263,25 @@ export default function ProblemArenaPage() {
 
         <div className="flex flex-wrap items-center gap-2">
           {isStaff && (
-            <button
-              type="button"
-              disabled={syncNow.isPending}
-              onClick={() => syncNow.mutate()}
-              className="h-9 px-3.5 rounded-xl border border-border bg-surface hover:bg-elevated text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              <RefreshCw className={`h-3.5 w-3.5 ${syncNow.isPending ? 'animate-spin' : ''}`} />
-              Sync Weekly Sheet
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setCreateOpen(true)}
+                className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                New Problem
+              </button>
+              <button
+                type="button"
+                disabled={syncNow.isPending}
+                onClick={() => syncNow.mutate()}
+                className="h-9 px-3.5 rounded-xl border border-border bg-surface hover:bg-elevated text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${syncNow.isPending ? 'animate-spin' : ''}`} />
+                Sync Weekly Sheet
+              </button>
+            </>
           )}
           {!user && (
             <button
@@ -637,6 +700,113 @@ export default function ProblemArenaPage() {
           )}
         </section>
       )}
+
+      <BottomSheet
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        size="lg"
+        title="Add Problem to Arena"
+        subtitle="Add to the available pool or assign immediately (with optional Google Sheets export)."
+        footer={
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setCreateOpen(false)}
+              className="h-9 px-4 rounded-xl border border-border text-xs font-semibold"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="create-arena-problem-form"
+              disabled={createProblem.isPending}
+              className="h-9 px-4 rounded-xl bg-primary text-white text-xs font-semibold"
+            >
+              {createProblem.isPending ? 'Saving...' : 'Create Problem'}
+            </button>
+          </div>
+        }
+      >
+        <form
+          id="create-arena-problem-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            createProblem.mutate();
+          }}
+          className="space-y-3"
+        >
+          <input
+            required
+            value={pTitle}
+            onChange={(e) => setPTitle(e.target.value)}
+            placeholder="Problem title (e.g. LRU Cache)"
+            className="w-full h-10 rounded-xl border border-border bg-canvas px-3 text-xs"
+          />
+          <input
+            type="url"
+            value={pUrl}
+            onChange={(e) => setPUrl(e.target.value)}
+            placeholder="Problem URL (https://leetcode.com/problems/...)"
+            className="w-full h-10 rounded-xl border border-border bg-canvas px-3 text-xs"
+          />
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <select
+              value={pDifficulty}
+              onChange={(e) => setPDifficulty(e.target.value as 'EASY' | 'MEDIUM' | 'HARD' | 'UNKNOWN')}
+              className="h-10 rounded-xl border border-border bg-canvas px-3 text-xs"
+            >
+              <option value="EASY">Easy</option>
+              <option value="MEDIUM">Medium</option>
+              <option value="HARD">Hard</option>
+              <option value="UNKNOWN">Unknown</option>
+            </select>
+            <input
+              value={pTopic}
+              onChange={(e) => setPTopic(e.target.value)}
+              placeholder="Topic (e.g. Trees, DP)"
+              className="h-10 rounded-xl border border-border bg-canvas px-3 text-xs"
+            />
+            <input
+              value={pWeek}
+              onChange={(e) => setPWeek(e.target.value)}
+              placeholder="Week label (e.g. Week 3)"
+              className="h-10 rounded-xl border border-border bg-canvas px-3 text-xs"
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-border/60">
+            <input
+              type="date"
+              value={pAssignDate}
+              onChange={(e) => setPAssignDate(e.target.value)}
+              className="h-10 rounded-xl border border-border bg-canvas px-3 text-xs"
+            />
+            <select
+              value={pMemberId}
+              onChange={(e) => setPMemberId(e.target.value)}
+              className="h-10 rounded-xl border border-border bg-canvas px-3 text-xs"
+            >
+              <option value="">Assign later (keep in pool)</option>
+              {(rosterQuery.data?.members ?? [])
+                .filter((m) => m.isActive)
+                .map((m) => (
+                  <option key={m.id} value={m.id}>
+                    Assign to {m.displayName}
+                  </option>
+                ))}
+            </select>
+          </div>
+          {pAssignDate && pMemberId && (
+            <label className="inline-flex items-center gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={pExportSheet}
+                onChange={(e) => setPExportSheet(e.target.checked)}
+              />
+              Export assignment row to Google Sheet (requires Service Account / OAuth2)
+            </label>
+          )}
+        </form>
+      </BottomSheet>
     </div>
   );
 }

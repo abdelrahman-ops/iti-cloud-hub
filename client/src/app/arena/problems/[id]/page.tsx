@@ -55,6 +55,13 @@ interface ArenaProblemDetail {
     assignment: { date: string };
     member: { id: string; displayName: string };
   }>;
+  cohortSolves?: Array<{
+    memberId: string;
+    memberName: string;
+    solved: boolean;
+    verificationStatus: string;
+    isAssignedSolver: boolean;
+  }>;
   submissions: ArenaSubmissionItem[];
   canReview: boolean;
 }
@@ -130,7 +137,7 @@ export default function ArenaProblemDetailPage() {
   const data = query.data;
   if (!data) return <div className="text-sm text-muted">Problem not found.</div>;
 
-  const { problem, assignments, submissions, canReview } = data;
+  const { problem, assignments, cohortSolves = [], submissions, canReview } = data;
 
   return (
     <div className="space-y-6 max-w-4xl mx-auto">
@@ -175,6 +182,36 @@ export default function ArenaProblemDetailPage() {
             ` · Assigned to: ${assignments.map((a) => `${a.member.displayName} (${a.assignment.date})`).join(', ')}`}
         </div>
       </header>
+
+      {/* Cohort Solve Matrix (Per-Student Status from Sheet & CloudHub) */}
+      {cohortSolves.length > 0 && (
+        <section className="comfy-card p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="font-display font-bold text-base">
+              Cohort Solve Matrix ({cohortSolves.filter((s) => s.solved).length} / {cohortSolves.length} solved)
+            </h2>
+            <span className="text-[11px] text-muted">
+              Assigned solver + independent cohort participation
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {cohortSolves.map((s) => (
+              <span
+                key={`${s.memberId}-${s.isAssignedSolver ? 'a' : 'p'}`}
+                className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                  s.solved
+                    ? 'bg-emerald-500/10 text-emerald-500 border-emerald-500/30'
+                    : 'bg-surface text-muted border-border'
+                }`}
+              >
+                {s.memberName}
+                {s.isAssignedSolver ? ' (Assigned)' : ''}
+                {s.solved ? ' ✓' : ''}
+              </span>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Structured Solution & Video Submission Form */}
       <section className="comfy-card p-5 space-y-4">
