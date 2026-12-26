@@ -28,9 +28,23 @@ function getCurrentHHMM(timezone = 'Africa/Cairo'): string {
   }
 }
 
+function getTodayIso(timezone = 'Africa/Cairo'): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      timeZone: timezone,
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
 export async function registerHomeRoutes(app: FastifyInstance, prisma: PrismaClient) {
   app.get('/home', async (request) => {
     const todayName = getTodayName();
+    const todayIso = getTodayIso();
     const nowTime = getCurrentHHMM();
 
     const [
@@ -45,7 +59,7 @@ export async function registerHomeRoutes(app: FastifyInstance, prisma: PrismaCli
       prisma.scheduleVersion.findFirst({
         where: { isCurrent: true },
         include: {
-          events: { orderBy: [{ startTime: 'asc' }] },
+          events: { orderBy: [{ eventDate: 'asc' }, { startTime: 'asc' }] },
         },
         orderBy: { versionNumber: 'desc' },
       }),
@@ -84,21 +98,18 @@ export async function registerHomeRoutes(app: FastifyInstance, prisma: PrismaCli
     ]);
 
     const allEvents = currentSchedule?.events ?? [];
-    const todayEvents = allEvents.filter((e) => e.dayOfWeek === todayName);
+    const todayEvents = allEvents.filter((e) =>
+      e.eventDate ? e.eventDate === todayIso : e.dayOfWeek === todayName,
+    );
 
     let nextClass =
       todayEvents.find((e) => !e.isCancelled && e.endTime >= nowTime) ?? null;
 
     if (!nextClass && allEvents.length > 0) {
-      const todayIdx = DAYS_OF_WEEK.indexOf(todayName as (typeof DAYS_OF_WEEK)[number]);
-      for (let offset = 1; offset <= 7; offset += 1) {
-        const nextDay = DAYS_OF_WEEK[(todayIdx + offset) % 7];
-        const candidate = allEvents.find((e) => e.dayOfWeek === nextDay && !e.isCancelled);
-        if (candidate) {
-          nextClass = candidate;
-          break;
-        }
-      }
+      nextClass =
+        allEvents.find(
+          (e) => !e.isCancelled && e.eventDate && e.eventDate > todayIso,
+        ) ?? null;
     }
 
     let personalProgress = null;

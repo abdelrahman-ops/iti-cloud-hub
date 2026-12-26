@@ -1023,6 +1023,7 @@ export class SyncService {
           }> = [];
 
           for (const [studentName, solved] of Object.entries(entry.solves)) {
+            if (solved === null) continue; // Never overwrite or create confirmed status from blank cell
             const sMemberId = memberByName.get(studentName);
             if (!sMemberId) continue;
             const existingSolve = solveByMember.get(sMemberId);
@@ -1033,11 +1034,11 @@ export class SyncService {
                 solved,
                 verificationStatus: 'SHEET_SYNCED',
               });
-            } else if (!existingSolve.markedByUserId && solved && !existingSolve.solved) {
+            } else if (!existingSolve.markedByUserId && existingSolve.solved !== solved) {
               // Only update from sheet if student hasn't manually recorded completion/evidence in CloudHub
               await tx.cohortSolve.update({
                 where: { id: existingSolve.id },
-                data: { solved: true },
+                data: { solved },
               });
             }
           }

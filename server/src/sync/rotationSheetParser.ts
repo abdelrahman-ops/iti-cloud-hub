@@ -9,7 +9,7 @@ export interface RotationSheetEntry {
   problemTitle: string;
   problemUrl: string | null;
   problemExternalKey: string;
-  solves: Record<string, boolean>; // studentName -> TRUE/FALSE
+  solves: Record<string, boolean | null>; // studentName -> true / false / null (blank/unknown)
   videoUrl: string | null;
   videoId: string | null;
   videoTitleHint: string | null;
@@ -165,10 +165,17 @@ export function parseRotationSheet(
     const problemTitle = safeProblemUrl ? prettifyProblemUrl(safeProblemUrl) : rawProblem || 'Daily Problem';
     const problemExternalKey = `${spreadsheetId.slice(0, 12)}:rot:${lastDateIso}:${slugify(presenterName || `row-${r + 1}`)}`;
 
-    const solves: Record<string, boolean> = {};
+    const solves: Record<string, boolean | null> = {};
     for (let i = 0; i < studentNames.length; i += 1) {
       const cell = (row[studentColIndices[i]] ?? '').trim().toUpperCase();
-      solves[studentNames[i]] = cell === 'TRUE' || cell === 'YES' || cell === '1';
+      if (cell === 'TRUE' || cell === 'YES' || cell === '1') {
+        solves[studentNames[i]] = true;
+      } else if (cell === 'FALSE' || cell === 'NO' || cell === '0') {
+        solves[studentNames[i]] = false;
+      } else {
+        // Distinguish blank/missing/unexpected from confirmed FALSE
+        solves[studentNames[i]] = null;
+      }
     }
 
     const rawVideo = (row[videoColIdx] ?? '').trim();

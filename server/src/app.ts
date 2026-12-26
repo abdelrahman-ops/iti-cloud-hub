@@ -143,7 +143,7 @@ export async function buildApp(options: { prisma: PrismaClient; env: AppEnv }) {
       await registerProjectRoutes(v1, prisma);
       await registerStorageRoutes(v1, prisma, env);
       await registerPublicShareRoutes(v1, prisma);
-      await registerArenaRoutes(v1, prisma);
+      await registerArenaRoutes(v1, prisma, env);
       await registerCronRoutes(v1, prisma, env);
     },
     { prefix: '/api/v1' },

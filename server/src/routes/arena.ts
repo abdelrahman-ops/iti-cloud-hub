@@ -1,9 +1,12 @@
 import type { FastifyInstance } from 'fastify';
+import { randomUUID } from 'node:crypto';
 import type { PrismaClient, ProblemLifecycleStatus } from '@prisma/client';
 import { z } from 'zod';
 import { optionalSafeUrlSchema } from '@cloudhub/validation';
+import type { AppEnv } from '../config/index.js';
 import { requireAuth, requireRole } from '../lib/auth.js';
 import { planFairRotation } from '../sync/rotationEngine.js';
+import { exportProblemToGoogleSheet } from '../sync/sheetsWriter.js';
 import { NotificationService } from '../lib/notifications.js';
 
 const REVIEWER_ROLES = ['ADMIN', 'SUPERVISOR', 'TRACK_LEADER', 'COURSE_INSTRUCTOR', 'MODERATOR'] as const;
@@ -52,6 +55,29 @@ const overrideAssignSchema = z.object({
   reason: z.string().trim().min(4, 'Reason is required for manual overrides.').max(300),
 });
 
+const createArenaProblemSchema = z.object({
+  title: z.string().trim().min(2).max(180),
+  externalUrl: optionalSafeUrlSchema,
+  description: z.string().trim().max(4000).optional().nullable(),
+  difficulty: z.enum(['EASY', 'MEDIUM', 'HARD', 'UNKNOWN']).default('UNKNOWN'),
+  topic: z.string().trim().max(120).optional().nullable(),
+  weekLabel: z.string().trim().max(80).optional().nullable(),
+  assignmentDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().nullable(),
+  assignedMemberId: z.string().trim().optional().nullable(),
+  forceDuplicate: z.boolean().default(false),
+  exportToSheet: z.boolean().default(true),
+});
+
+function normalizeProblemUrl(url?: string | null): string | null {
+  if (!url?.trim()) return null;
+  try {
+    const u = new URL(url.trim());
+    return `${u.origin}${u.pathname}`.replace(/\/+$/, '').toLowerCase();
+  } catch {
+    return url.trim().toLowerCase();
+  }
+}
+
 async function getScoringConfig(prisma: PrismaClient) {
   return prisma.arenaScoringConfig.upsert({
     where: { id: 'default' },
@@ -79,7 +105,7 @@ function getTodayIso(tz = 'Africa/Cairo'): string {
   }
 }
 
-export async function registerArenaRoutes(app: FastifyInstance, prisma: PrismaClient) {
+export async function registerArenaRoutes(app: FastifyInstance, prisma: PrismaClient, env: AppEnv) {
   const notifications = new NotificationService(prisma);
 
   // ===========================================================================
@@ -251,6 +277,10 @@ export async function registerArenaRoutes(app: FastifyInstance, prisma: PrismaCl
         include: {
           assignment: { select: { date: true, dateLabel: true } },
           member: { select: { id: true, displayName: true, avatar: true } },
+          solves: {
+            include: { member: { select: { id: true, displayName: true, avatar: true } } },
+            orderBy: { member: { sortOrder: 'asc' } },
+          },
         },
         orderBy: { createdAt: 'desc' },
       }),
@@ -276,15 +306,193 @@ export async function registerArenaRoutes(app: FastifyInstance, prisma: PrismaCl
       return { ...s, reviewFeedback: null };
     });
 
+    const cohortSolves = slots.flatMap((s) =>
+      s.solves.map((sv) => ({
+        memberId: sv.memberId,
+        memberName: sv.member.displayName,
+        solved: sv.solved,
+        verificationStatus: sv.verificationStatus,
+        isAssignedSolver: sv.memberId === s.memberId,
+      })),
+    );
+
     return {
       ok: true,
       data: {
         problem,
-        assignments: slots,
+        assignments: slots.map(({ solves: _solves, ...rest }) => rest),
+        cohortSolves,
         submissions: sanitizedSubmissions,
         canReview: isReviewer,
       },
     };
+  });
+
+  // Create Problem (Pool or Immediate Assignment + Duplicate Detection + Sheets Export)
+  app.post('/arena/problems', async (request, reply) => {
+    if (!requireRole(request, reply, [...REVIEWER_ROLES])) return;
+    const parsed = createArenaProblemSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({
+        ok: false,
+        error: { code: 'VALIDATION_ERROR', message: parsed.error.issues[0]?.message ?? 'Invalid problem.' },
+      });
+    }
+
+    const normUrl = normalizeProblemUrl(parsed.data.externalUrl);
+    if (!parsed.data.forceDuplicate) {
+      const existingProblems = await prisma.problem.findMany({
+        where: { isArchived: false },
+        select: { id: true, title: true, externalUrl: true },
+        take: 500,
+      });
+      const urlDup = normUrl
+        ? existingProblems.find((p) => normalizeProblemUrl(p.externalUrl) === normUrl)
+        : null;
+      if (urlDup) {
+        return reply.status(409).send({
+          ok: false,
+          error: {
+            code: 'DUPLICATE_PROBLEM_URL',
+            message: `A problem with this URL already exists: "${urlDup.title}".`,
+            details: { existingId: urlDup.id, title: urlDup.title },
+          },
+        });
+      }
+    }
+
+    // Ensure problemSet exists
+    const integration = await prisma.externalIntegration.findUnique({ where: { key: 'problems-main' } });
+    let problemSet = await prisma.problemSet.findFirst({
+      where: parsed.data.weekLabel ? { weekLabel: parsed.data.weekLabel } : undefined,
+      orderBy: { createdAt: 'desc' },
+    });
+    if (!problemSet && integration) {
+      problemSet = await prisma.problemSet.create({
+        data: {
+          integrationId: integration.id,
+          externalKey: `manual:${parsed.data.weekLabel || 'pool'}:${randomUUID().slice(0, 8)}`,
+          title: parsed.data.weekLabel || 'Manual Arena Pool',
+          weekLabel: parsed.data.weekLabel || null,
+        },
+      });
+    }
+    if (!problemSet) {
+      return reply.status(400).send({
+        ok: false,
+        error: { code: 'NO_PROBLEM_SET', message: 'Run initial seed or sync before creating problems.' },
+      });
+    }
+
+    const assignNow = Boolean(parsed.data.assignmentDate && parsed.data.assignedMemberId);
+    const created = await prisma.$transaction(async (tx) => {
+      const prob = await tx.problem.create({
+        data: {
+          problemSetId: problemSet!.id,
+          externalKey: `arena:${randomUUID().slice(0, 12)}`,
+          title: parsed.data.title,
+          description: parsed.data.description ?? null,
+          difficulty: parsed.data.difficulty,
+          topic: parsed.data.topic ?? null,
+          weekLabel: parsed.data.weekLabel ?? null,
+          externalUrl: parsed.data.externalUrl ?? null,
+          lifecycleStatus: assignNow ? 'ASSIGNED' : 'AVAILABLE',
+          assignedAt: assignNow ? new Date() : null,
+        },
+      });
+
+      let assignedMemberName: string | null = null;
+      if (assignNow && parsed.data.assignmentDate && parsed.data.assignedMemberId) {
+        const settings = await tx.rotationSettings.findUnique({ where: { id: 'default' } });
+        const maxPerDay = settings?.studentsPerDay ?? 2;
+
+        const day = await tx.dailyAssignment.upsert({
+          where: { date: parsed.data.assignmentDate },
+          update: {},
+          create: { date: parsed.data.assignmentDate, source: 'MANUAL', status: 'SCHEDULED', isPublished: true },
+          include: { slots: true },
+        });
+        if (day.slots.length >= maxPerDay) {
+          throw new Error(`DAILY_LIMIT_REACHED:${maxPerDay}`);
+        }
+        if (day.slots.some((s) => s.memberId === parsed.data.assignedMemberId)) {
+          throw new Error('STUDENT_ALREADY_ASSIGNED_TODAY');
+        }
+        const member = await tx.cohortMember.findUnique({ where: { id: parsed.data.assignedMemberId } });
+        assignedMemberName = member?.displayName ?? null;
+
+        await tx.assignmentSlot.create({
+          data: {
+            assignmentId: day.id,
+            memberId: parsed.data.assignedMemberId,
+            slotIndex: day.slots.length,
+            slotStatus: 'SCHEDULED',
+            problemId: prob.id,
+            problemTitle: prob.title,
+            problemUrl: prob.externalUrl,
+            problemExternalKey: prob.externalKey,
+          },
+        });
+      }
+
+      await tx.auditLog.create({
+        data: {
+          actorId: request.user!.id,
+          actorName: request.user!.nickname,
+          action: 'ARENA_PROBLEM_CREATED',
+          entityType: 'Problem',
+          entityId: prob.id,
+          details: { title: prob.title, assignNow },
+        },
+      });
+
+      return { prob, assignedMemberName };
+    }).catch((err: Error) => {
+      if (err.message.startsWith('DAILY_LIMIT_REACHED:')) {
+        return { error: `Daily assignment limit (${err.message.split(':')[1]}) already reached for ${parsed.data.assignmentDate}.` };
+      }
+      if (err.message === 'STUDENT_ALREADY_ASSIGNED_TODAY') {
+        return { error: 'That student is already assigned on this date.' };
+      }
+      throw err;
+    });
+
+    if ('error' in created) {
+      return reply.status(409).send({ ok: false, error: { code: 'ASSIGNMENT_CONFLICT', message: created.error } });
+    }
+
+    let sheetExport = null;
+    if (assignNow && parsed.data.exportToSheet && created.assignedMemberName) {
+      sheetExport = await exportProblemToGoogleSheet(env, {
+        tabTitle: parsed.data.weekLabel,
+        dateLabel: parsed.data.assignmentDate!,
+        presenterName: created.assignedMemberName,
+        problemTitleOrUrl: created.prob.externalUrl || created.prob.title,
+      });
+    }
+
+    return reply.status(201).send({ ok: true, data: { problem: created.prob, sheetExport } });
+  });
+
+  app.post('/arena/problems/:id/export-sheet', async (request, reply) => {
+    if (!requireRole(request, reply, [...REVIEWER_ROLES])) return;
+    const { id } = request.params as { id: string };
+    const problem = await prisma.problem.findUnique({ where: { id } });
+    if (!problem) {
+      return reply.status(404).send({ ok: false, error: { code: 'NOT_FOUND', message: 'Problem not found.' } });
+    }
+    const slot = await prisma.assignmentSlot.findFirst({
+      where: { OR: [{ problemId: problem.id }, { problemExternalKey: problem.externalKey }] },
+      include: { assignment: true, member: true },
+      orderBy: { createdAt: 'desc' },
+    });
+    const result = await exportProblemToGoogleSheet(env, {
+      tabTitle: problem.sourceTabTitle || problem.weekLabel,
+      dateLabel: slot?.assignment.dateLabel || slot?.assignment.date || getTodayIso(),
+      presenterName: slot?.member.displayName || 'Unassigned',
+      problemTitleOrUrl: problem.externalUrl || problem.title,
+    });
+    return { ok: result.exported, data: result };
   });
 
   // ===========================================================================
