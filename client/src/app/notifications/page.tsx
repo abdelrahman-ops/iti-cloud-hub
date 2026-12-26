@@ -213,46 +213,6 @@ export default function NotificationsPage() {
     }
   }
 
-  async function simulateLocalNotification() {
-    if (typeof window === 'undefined' || !('Notification' in window)) {
-      toast('Notifications are not supported in this browser.', 'error');
-      return;
-    }
-    setBusy(true);
-    try {
-      let currentPerm = Notification.permission;
-      if (currentPerm !== 'granted') {
-        currentPerm = await Notification.requestPermission();
-        setPermission(currentPerm);
-      }
-      if (currentPerm !== 'granted') {
-        toast('Notification permission is denied in your browser settings.', 'error');
-        return;
-      }
-
-      const title = 'CloudHub Push Simulation';
-      const options: NotificationOptions = {
-        body: `Simulated notification at ${new Date().toLocaleTimeString()} — Service Worker display check.`,
-        icon: '/icon.svg',
-        badge: '/icon.svg',
-        data: { url: '/notifications' },
-      };
-
-      if ('serviceWorker' in navigator) {
-        await navigator.serviceWorker.register('/sw.js');
-        const reg = await navigator.serviceWorker.ready;
-        await reg.showNotification(title, options);
-      } else {
-        new Notification(title, options);
-      }
-      toast('Simulated notification triggered! Check your OS/browser notification tray.', 'success');
-    } catch (err) {
-      toast(err instanceof Error ? err.message : 'Could not trigger simulated notification.', 'error');
-    } finally {
-      setBusy(false);
-    }
-  }
-
   const isSubscribedLocally = Boolean(deviceEndpoint);
   const canSubscribe =
     pushSupported &&
@@ -270,25 +230,15 @@ export default function NotificationsPage() {
             Notifications
           </h1>
         </div>
-        <div className="flex items-center gap-2">
-          {user?.role === 'ADMIN' && (
-            <a
-              href="/admin/push-test"
-              className="h-9 px-3.5 rounded-full border border-border bg-surface hover:bg-elevated text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              Push Test Tool
-            </a>
-          )}
-          {user && (notifQuery.data?.unreadCount ?? 0) > 0 && (
-            <button
-              type="button"
-              onClick={() => markAllRead.mutate()}
-              className="h-9 px-3.5 rounded-full bg-elevated text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              <CheckCheck className="h-4 w-4 text-primary" /> Mark all read
-            </button>
-          )}
-        </div>
+        {user && (notifQuery.data?.unreadCount ?? 0) > 0 && (
+          <button
+            type="button"
+            onClick={() => markAllRead.mutate()}
+            className="h-9 px-3.5 rounded-full bg-elevated text-xs font-semibold inline-flex items-center gap-1.5"
+          >
+            <CheckCheck className="h-4 w-4 text-primary" /> Mark all read
+          </button>
+        )}
       </header>
 
       {/* Push Notifications Onboarding Card */}
@@ -322,16 +272,6 @@ export default function NotificationsPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {pushSupported && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={simulateLocalNotification}
-                className="h-10 px-4 rounded-full border border-border bg-surface hover:bg-elevated text-xs font-semibold disabled:opacity-50"
-              >
-                Simulate Notification
-              </button>
-            )}
             {isAdminOrSupervisor && isSubscribedLocally && pushQuery.data?.vapidConfigured && (
               <button
                 type="button"
