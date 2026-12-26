@@ -1,8 +1,8 @@
 'use client';
 
-import React from 'react';
+import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { AlertCircle, CheckCircle, Play, RefreshCw, Shield } from 'lucide-react';
+import { AlertCircle, CheckCircle, Play, RefreshCw, Shield, Users } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useApp } from '@/components/Providers';
 import { Badge, Skeleton } from '@/components/ui/Badge';
@@ -38,11 +38,24 @@ interface SyncRunItem {
   integration: { key: string; name: string };
 }
 
+interface AdminUserItem {
+  id: string;
+  nickname: string;
+  avatar: string;
+  title: string;
+  role: string;
+  createdAt: string;
+}
+
 export default function AdminSyncPage() {
   const { user, toast } = useApp();
   const queryClient = useQueryClient();
+  const [roleDrafts, setRoleDrafts] = useState<Record<string, string>>({});
 
-  const isStaff = user && (user.role === 'ADMIN' || user.role === 'MODERATOR');
+  const isStaff =
+    user &&
+    ['ADMIN', 'SUPERVISOR', 'TRACK_LEADER', 'MODERATOR'].includes(user.role);
+  const isAdmin = user?.role === 'ADMIN';
 
   const statusQuery = useQuery({
     queryKey: ['integrations', 'status'],
@@ -53,6 +66,22 @@ export default function AdminSyncPage() {
     queryKey: ['integrations', 'runs'],
     queryFn: () => apiFetch<{ runs: SyncRunItem[] }>('/integrations/runs'),
     enabled: Boolean(isStaff),
+  });
+
+  const usersQuery = useQuery({
+    queryKey: ['admin', 'users'],
+    queryFn: () => apiFetch<{ users: AdminUserItem[] }>('/admin/users'),
+    enabled: Boolean(isAdmin),
+  });
+
+  const updateUserRole = useMutation({
+    mutationFn: ({ userId, role }: { userId: string; role: string }) =>
+      apiFetch(`/admin/users/${userId}/role`, { method: 'PATCH', json: { role } }),
+    onSuccess: async () => {
+      toast('User role updated!', 'success');
+      await queryClient.invalidateQueries({ queryKey: ['admin', 'users'] });
+    },
+    onError: (err: Error) => toast(err.message, 'error'),
   });
 
   const triggerSync = useMutation({
@@ -217,6 +246,65 @@ export default function AdminSyncPage() {
           </div>
         )}
       </section>
+
+      {isAdmin && (
+        <section className="rounded-2xl border border-border bg-surface p-4 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold flex items-center gap-2">
+              <Users className="h-4 w-4 text-primary" />
+              User &amp; Role Management (Admin)
+            </h2>
+            <Badge tone="blue">{usersQuery.data?.users.length ?? 0} users</Badge>
+          </div>
+          <p className="text-[11px] text-muted">
+            Assign <strong>SUPERVISOR</strong> (e.g. Ahmed Maher), <strong>TRACK_LEADER</strong> (e.g. Mahmoud), <strong>COURSE_INSTRUCTOR</strong>, or <strong>ADMIN</strong> to registered personas.
+          </p>
+          {usersQuery.isLoading ? (
+            <Skeleton className="h-28 w-full" />
+          ) : (
+            <div className="space-y-2">
+              {(usersQuery.data?.users ?? []).map((u) => {
+                const selectedRole = roleDrafts[u.id] ?? u.role;
+                return (
+                  <div
+                    key={u.id}
+                    className="rounded-xl bg-canvas border border-border p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-semibold truncate">{u.nickname}</div>
+                      <div className="text-[11px] text-muted">{u.title}</div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <select
+                        value={selectedRole}
+                        onChange={(e) =>
+                          setRoleDrafts((prev) => ({ ...prev, [u.id]: e.target.value }))
+                        }
+                        className="h-8 rounded-lg border border-border bg-surface px-2 text-xs"
+                      >
+                        <option value="MEMBER">MEMBER</option>
+                        <option value="COURSE_INSTRUCTOR">COURSE_INSTRUCTOR</option>
+                        <option value="MODERATOR">MODERATOR</option>
+                        <option value="TRACK_LEADER">TRACK_LEADER</option>
+                        <option value="SUPERVISOR">SUPERVISOR</option>
+                        <option value="ADMIN">ADMIN</option>
+                      </select>
+                      <button
+                        type="button"
+                        disabled={selectedRole === u.role || updateUserRole.isPending}
+                        onClick={() => updateUserRole.mutate({ userId: u.id, role: selectedRole })}
+                        className="h-8 px-3 rounded-lg bg-primary text-white text-xs font-semibold disabled:opacity-40"
+                      >
+                        Save
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }

@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Award, Bookmark, LogOut, Save, User } from 'lucide-react';
+import { Award, Bookmark, LogOut, Save, ShieldCheck, User } from 'lucide-react';
 import { FUNNY_TITLES, TECH_STACK_OPTIONS } from '@cloudhub/shared';
 import { apiFetch } from '@/lib/api';
 import { useApp } from '@/components/Providers';
@@ -27,6 +27,8 @@ export default function ProfilePage() {
   const [favoriteTech, setFavoriteTech] = useState('');
   const [bio, setBio] = useState('');
   const [isPublic, setIsPublic] = useState(true);
+  const [bootstrapSecret, setBootstrapSecret] = useState('');
+  const [bootstrapRole, setBootstrapRole] = useState<'ADMIN' | 'SUPERVISOR' | 'TRACK_LEADER' | 'MODERATOR'>('ADMIN');
 
   useEffect(() => {
     if (user) {
@@ -63,6 +65,20 @@ export default function ProfilePage() {
       await queryClient.clear();
       toast('Signed out of this browser.', 'info');
     },
+  });
+
+  const elevateRole = useMutation({
+    mutationFn: () =>
+      apiFetch('/auth/elevate', {
+        method: 'POST',
+        json: { secret: bootstrapSecret.trim(), role: bootstrapRole },
+      }),
+    onSuccess: async () => {
+      setBootstrapSecret('');
+      toast(`Role activated: ${bootstrapRole}!`, 'success');
+      await refreshAuth();
+    },
+    onError: (err: Error) => toast(err.message, 'error'),
   });
 
   if (!user) {
@@ -274,6 +290,55 @@ export default function ProfilePage() {
         >
           <Save className="h-3.5 w-3.5" />
           Save Changes
+        </button>
+      </section>
+
+      <section className="rounded-2xl border border-border bg-surface p-4 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-semibold flex items-center gap-2">
+            <ShieldCheck className="h-4 w-4 text-primary" />
+            Admin &amp; Staff Role Activation
+          </h2>
+          {user.role === 'ADMIN' && (
+            <Link
+              href="/admin/sync"
+              className="text-xs font-semibold text-primary hover:underline"
+            >
+              Open Admin &amp; Role Console →
+            </Link>
+          )}
+        </div>
+        <p className="text-[11px] text-muted">
+          Enter your server <code className="font-mono">ADMIN_BOOTSTRAP_SECRET</code> to activate Admin or Staff permissions on this persona. Once Admin, manage Mahmoud and Ahmed Maher&apos;s roles from the Admin Console.
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+          <input
+            type="password"
+            value={bootstrapSecret}
+            onChange={(e) => setBootstrapSecret(e.target.value)}
+            placeholder="Bootstrap secret..."
+            className="sm:col-span-2 h-10 rounded-xl bg-canvas border border-border px-3 text-xs"
+          />
+          <select
+            value={bootstrapRole}
+            onChange={(e) =>
+              setBootstrapRole(e.target.value as 'ADMIN' | 'SUPERVISOR' | 'TRACK_LEADER' | 'MODERATOR')
+            }
+            className="h-10 rounded-xl bg-canvas border border-border px-3 text-xs"
+          >
+            <option value="ADMIN">ADMIN</option>
+            <option value="SUPERVISOR">SUPERVISOR</option>
+            <option value="TRACK_LEADER">TRACK_LEADER</option>
+            <option value="MODERATOR">MODERATOR</option>
+          </select>
+        </div>
+        <button
+          type="button"
+          disabled={!bootstrapSecret.trim() || elevateRole.isPending}
+          onClick={() => elevateRole.mutate()}
+          className="h-9 px-4 rounded-xl border border-primary/40 bg-primary/10 text-primary hover:bg-primary hover:text-white text-xs font-semibold transition-colors disabled:opacity-50"
+        >
+          {elevateRole.isPending ? 'Verifying...' : 'Activate Role'}
         </button>
       </section>
     </div>
