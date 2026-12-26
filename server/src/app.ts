@@ -1,3 +1,4 @@
+import type { IncomingMessage, ServerResponse } from 'node:http';
 import Fastify from 'fastify';
 import cookie from '@fastify/cookie';
 import cors from '@fastify/cors';
@@ -145,4 +146,24 @@ export async function buildApp(options: { prisma: PrismaClient; env: AppEnv }) {
   );
 
   return app;
+}
+
+let cachedAppPromise: Promise<Awaited<ReturnType<typeof buildApp>>> | null = null;
+
+async function getServerlessApp() {
+  if (!cachedAppPromise) {
+    cachedAppPromise = (async () => {
+      const { getEnv } = await import('./config/index.js');
+      const { prisma } = await import('./lib/prisma.js');
+      const app = await buildApp({ prisma, env: getEnv() });
+      await app.ready();
+      return app;
+    })();
+  }
+  return cachedAppPromise;
+}
+
+export default async function handler(req: IncomingMessage, res: ServerResponse) {
+  const app = await getServerlessApp();
+  app.server.emit('request', req, res);
 }
