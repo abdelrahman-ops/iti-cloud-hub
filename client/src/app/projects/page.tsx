@@ -10,6 +10,7 @@ import {
   Link2,
   Plus,
   Sparkles,
+  Trash2,
   Users,
   X,
 } from 'lucide-react';
@@ -119,6 +120,16 @@ export default function ProjectsPage() {
     onError: (err: Error) => toast(err.message, 'error'),
   });
 
+  const deleteProject = useMutation({
+    mutationFn: (projectId: string) =>
+      apiFetch(`/projects/${projectId}`, { method: 'DELETE' }),
+    onSuccess: async () => {
+      toast('Project deleted.', 'info');
+      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+    },
+    onError: (err: Error) => toast(err.message, 'error'),
+  });
+
   const projects = projectsQuery.data?.projects ?? [];
 
   return (
@@ -174,13 +185,14 @@ export default function ProjectsPage() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
           {projects.map((p) => (
-            <Link
+            <div
               key={p.id}
-              href={`/projects/${p.id}`}
               className="group comfy-card p-4 flex flex-col justify-between gap-4 hover:shadow-float hover:-translate-y-0.5 transition-all"
             >
               <div className="space-y-3.5">
-                <CourseBannerArt courseName={p.courseName ?? p.title} compact />
+                <Link href={`/projects/${p.id}`} className="block">
+                  <CourseBannerArt courseName={p.courseName ?? p.title} compact />
+                </Link>
 
                 <div className="px-1 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -191,17 +203,36 @@ export default function ProjectsPage() {
                         <Badge tone="amber">{p.unassignedStudentsCount} unassigned</Badge>
                       )}
                     </div>
-                    {p.dueDate && (
-                      <span className="text-[11px] font-mono text-muted inline-flex items-center gap-1">
-                        <CalendarDays className="h-3.5 w-3.5" />
-                        Due {p.dueDate.slice(0, 10)}
-                      </span>
-                    )}
+                    <div className="flex items-center gap-2">
+                      {p.dueDate && (
+                        <span className="text-[11px] font-mono text-muted inline-flex items-center gap-1">
+                          <CalendarDays className="h-3.5 w-3.5" />
+                          Due {p.dueDate.slice(0, 10)}
+                        </span>
+                      )}
+                      {canManage && (
+                        <button
+                          type="button"
+                          aria-label={`Delete ${p.title}`}
+                          onClick={() => {
+                            if (window.confirm(`Delete project "${p.title}" and its teams?`)) {
+                              deleteProject.mutate(p.id);
+                            }
+                          }}
+                          disabled={deleteProject.isPending}
+                          className="h-7 w-7 rounded-lg text-muted hover:text-rose-500 hover:bg-rose-500/10 inline-flex items-center justify-center transition-colors"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
 
-                  <h2 className="font-display text-xl font-bold group-hover:text-primary transition-colors">
-                    {p.title}
-                  </h2>
+                  <Link href={`/projects/${p.id}`} className="block">
+                    <h2 className="font-display text-xl font-bold group-hover:text-primary transition-colors">
+                      {p.title}
+                    </h2>
+                  </Link>
                   {p.courseName && (
                     <div className="text-xs font-semibold text-primary">{p.courseName}</div>
                   )}
@@ -235,12 +266,12 @@ export default function ProjectsPage() {
                     {p.teams.length} team{p.teams.length === 1 ? '' : 's'} · {p.assignedStudents}/
                     {p.totalActiveStudents} students
                   </span>
-                  <span className="font-semibold text-primary inline-flex items-center gap-1">
+                  <Link href={`/projects/${p.id}`} className="font-semibold text-primary inline-flex items-center gap-1">
                     Open Workspace <ArrowRight className="h-3.5 w-3.5" />
-                  </span>
+                  </Link>
                 </div>
               </div>
-            </Link>
+            </div>
           ))}
         </div>
       )}

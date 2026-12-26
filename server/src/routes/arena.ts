@@ -1154,4 +1154,91 @@ export async function registerArenaRoutes(app: FastifyInstance, prisma: PrismaCl
     });
     return reply.status(201).send({ ok: true, data: { entry } });
   });
+
+  const updateArenaProblemSchema = z.object({
+    title: z.string().trim().min(2).max(180).optional(),
+    externalUrl: optionalSafeUrlSchema.optional(),
+    description: z.string().trim().max(4000).optional().nullable(),
+    statement: z.string().trim().max(8000).optional().nullable(),
+    difficulty: z.enum(['EASY', 'MEDIUM', 'HARD', 'UNKNOWN']).optional(),
+    topic: z.string().trim().max(120).optional().nullable(),
+    weekLabel: z.string().trim().max(80).optional().nullable(),
+    lifecycleStatus: z
+      .enum([
+        'AVAILABLE',
+        'ASSIGNED',
+        'SOLUTION_SUBMITTED',
+        'VIDEO_SUBMITTED',
+        'UNDER_REVIEW',
+        'ACCEPTED',
+        'REJECTED',
+        'NEEDS_CHANGES',
+        'OVERDUE',
+        'CANCELLED',
+      ])
+      .optional(),
+  });
+
+  app.patch('/arena/problems/:id', async (request, reply) => {
+    if (!requireRole(request, reply, [...REVIEWER_ROLES])) return;
+    const { id } = request.params as { id: string };
+    const existing = await prisma.problem.findUnique({ where: { id } });
+    if (!existing) {
+      return reply.status(404).send({
+        ok: false,
+        error: { code: 'NOT_FOUND', message: 'Problem not found.' },
+      });
+    }
+    const parsed = updateArenaProblemSchema.safeParse(request.body);
+    if (!parsed.success) {
+      return reply.status(400).send({
+        ok: false,
+        error: {
+          code: 'VALIDATION_ERROR',
+          message: parsed.error.issues[0]?.message ?? 'Invalid problem update.',
+        },
+      });
+    }
+    const updated = await prisma.problem.update({
+      where: { id },
+      data: parsed.data,
+    });
+    await prisma.auditLog.create({
+      data: {
+        actorId: request.user!.id,
+        actorName: request.user!.nickname,
+        action: 'ARENA_PROBLEM_UPDATED',
+        entityType: 'Problem',
+        entityId: id,
+        details: parsed.data,
+      },
+    });
+    return { ok: true, data: { problem: updated } };
+  });
+
+  app.delete('/arena/problems/:id', async (request, reply) => {
+    if (!requireRole(request, reply, [...REVIEWER_ROLES])) return;
+    const { id } = request.params as { id: string };
+    const existing = await prisma.problem.findUnique({ where: { id } });
+    if (!existing) {
+      return reply.status(404).send({
+        ok: false,
+        error: { code: 'NOT_FOUND', message: 'Problem not found.' },
+      });
+    }
+    await prisma.$transaction(async (tx) => {
+      await tx.problem.delete({ where: { id } });
+      await tx.auditLog.create({
+        data: {
+          actorId: request.user!.id,
+          actorName: request.user!.nickname,
+          action: 'ARENA_PROBLEM_DELETED',
+          entityType: 'Problem',
+          entityId: id,
+          details: { title: existing.title, externalKey: existing.externalKey },
+        },
+      });
+    });
+    return { ok: true, data: { deletedId: id } };
+  });
 }

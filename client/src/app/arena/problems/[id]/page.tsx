@@ -2,20 +2,24 @@
 
 import React, { useState } from 'react';
 import Link from 'next/link';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   CheckCircle2,
   ExternalLink,
+  Pencil,
   Send,
   ShieldCheck,
+  Trash2,
   Video,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
 import { useApp } from '@/components/Providers';
 import { Badge, Skeleton } from '@/components/ui/Badge';
+import { BottomSheet } from '@/components/ui/BottomSheet';
 import { CloudinaryUploadZone } from '@/components/ui/CloudinaryUploadZone';
+import { FormField } from '@/components/ui/FormField';
 
 interface ArenaSubmissionItem {
   id: string;
@@ -68,6 +72,7 @@ interface ArenaProblemDetail {
 
 export default function ArenaProblemDetailPage() {
   const { id } = useParams<{ id: string }>();
+  const router = useRouter();
   const { user, openPersonaSheet, toast } = useApp();
   const queryClient = useQueryClient();
 
@@ -83,6 +88,14 @@ export default function ArenaProblemDetailPage() {
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [reviewStatus, setReviewStatus] = useState<'UNDER_REVIEW' | 'NEEDS_CHANGES' | 'ACCEPTED' | 'REJECTED'>('ACCEPTED');
   const [reviewFeedback, setReviewFeedback] = useState('');
+
+  const [editOpen, setEditOpen] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editUrl, setEditUrl] = useState('');
+  const [editTopic, setEditTopic] = useState('');
+  const [editWeek, setEditWeek] = useState('');
+  const [editDifficulty, setEditDifficulty] = useState<'EASY' | 'MEDIUM' | 'HARD' | 'UNKNOWN'>('UNKNOWN');
+  const [editStatement, setEditStatement] = useState('');
 
   const query = useQuery({
     queryKey: ['arena', 'problem', id, user?.id ?? 'anon'],
@@ -133,6 +146,54 @@ export default function ArenaProblemDetailPage() {
     onError: (err: Error) => toast(err.message, 'error'),
   });
 
+  const updateProblem = useMutation({
+    mutationFn: () =>
+      apiFetch(`/arena/problems/${id}`, {
+        method: 'PATCH',
+        json: {
+          title: editTitle.trim(),
+          externalUrl: editUrl.trim() || null,
+          topic: editTopic.trim() || null,
+          weekLabel: editWeek.trim() || null,
+          difficulty: editDifficulty,
+          statement: editStatement.trim() || null,
+        },
+      }),
+    onSuccess: async () => {
+      toast('Problem updated!', 'success');
+      setEditOpen(false);
+      await queryClient.invalidateQueries({ queryKey: ['arena', 'problem', id] });
+      await queryClient.invalidateQueries({ queryKey: ['arena', 'overview'] });
+    },
+    onError: (err: Error) => toast(err.message, 'error'),
+  });
+
+  const deleteProblem = useMutation({
+    mutationFn: () => apiFetch(`/arena/problems/${id}`, { method: 'DELETE' }),
+    onSuccess: async () => {
+      toast('Problem deleted.', 'info');
+      await queryClient.invalidateQueries({ queryKey: ['arena', 'overview'] });
+      router.push('/arena');
+    },
+    onError: (err: Error) => toast(err.message, 'error'),
+  });
+
+  function openEditModal() {
+    const p = query.data?.problem;
+    if (!p) return;
+    setEditTitle(p.title);
+    setEditUrl(p.externalUrl ?? '');
+    setEditTopic(p.topic ?? '');
+    setEditWeek(p.weekLabel ?? '');
+    setEditDifficulty(
+      (['EASY', 'MEDIUM', 'HARD', 'UNKNOWN'].includes(p.difficulty)
+        ? p.difficulty
+        : 'UNKNOWN') as typeof editDifficulty,
+    );
+    setEditStatement(p.statement || p.description || '');
+    setEditOpen(true);
+  }
+
   if (query.isLoading) return <Skeleton className="h-64 w-full rounded-3xl" />;
   const data = query.data;
   if (!data) return <div className="text-sm text-muted">Problem not found.</div>;
@@ -157,16 +218,41 @@ export default function ArenaProblemDetailPage() {
             </Badge>
             {problem.difficulty !== 'UNKNOWN' && <Badge tone="amber">{problem.difficulty}</Badge>}
           </div>
-          {problem.externalUrl && (
-            <a
-              href={problem.externalUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold inline-flex items-center gap-1.5"
-            >
-              Open Original Problem <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-          )}
+          <div className="flex flex-wrap items-center gap-2">
+            {canReview && (
+              <>
+                <button
+                  type="button"
+                  onClick={openEditModal}
+                  className="h-9 px-3 rounded-xl border border-border bg-surface hover:bg-elevated text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Pencil className="h-3.5 w-3.5" /> Edit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm(`Delete problem "${problem.title}"? This removes its submissions and assignments.`)) {
+                      deleteProblem.mutate();
+                    }
+                  }}
+                  disabled={deleteProblem.isPending}
+                  className="h-9 px-3 rounded-xl border border-rose-500/40 bg-rose-500/10 text-rose-400 hover:bg-rose-500/20 text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Trash2 className="h-3.5 w-3.5" /> Delete
+                </button>
+              </>
+            )}
+            {problem.externalUrl && (
+              <a
+                href={problem.externalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="h-9 px-3.5 rounded-xl bg-primary text-white text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                Open Original Problem <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            )}
+          </div>
         </div>
 
         <h1 className="font-display text-2xl font-bold">{problem.title}</h1>
@@ -431,6 +517,98 @@ export default function ArenaProblemDetailPage() {
           </div>
         )}
       </section>
+
+      <BottomSheet
+        open={editOpen}
+        onClose={() => setEditOpen(false)}
+        size="lg"
+        title="Edit Arena Problem"
+        subtitle="Update problem metadata, URL, difficulty, or statement."
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setEditOpen(false)}
+              className="h-9 px-4 rounded-full border border-border bg-surface text-xs font-semibold"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="edit-arena-problem-form"
+              disabled={updateProblem.isPending || !editTitle.trim()}
+              className="h-9 px-5 rounded-full bg-primary text-white text-xs font-semibold disabled:opacity-60"
+            >
+              {updateProblem.isPending ? 'Saving...' : 'Save Changes'}
+            </button>
+          </div>
+        }
+      >
+        <form
+          id="edit-arena-problem-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            updateProblem.mutate();
+          }}
+          className="space-y-3.5"
+        >
+          <FormField label="Problem Title" required>
+            <input
+              required
+              value={editTitle}
+              onChange={(e) => setEditTitle(e.target.value)}
+              className="w-full h-10 rounded-xl px-3 text-sm"
+            />
+          </FormField>
+          <FormField label="External URL (Codeforces / LeetCode)">
+            <input
+              type="url"
+              value={editUrl}
+              onChange={(e) => setEditUrl(e.target.value)}
+              placeholder="https://codeforces.com/..."
+              className="w-full h-10 rounded-xl px-3 text-sm"
+            />
+          </FormField>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <FormField label="Difficulty">
+              <select
+                value={editDifficulty}
+                onChange={(e) => setEditDifficulty(e.target.value as typeof editDifficulty)}
+                className="w-full h-10 rounded-xl px-3 text-xs"
+              >
+                <option value="UNKNOWN">Unknown</option>
+                <option value="EASY">Easy</option>
+                <option value="MEDIUM">Medium</option>
+                <option value="HARD">Hard</option>
+              </select>
+            </FormField>
+            <FormField label="Topic">
+              <input
+                value={editTopic}
+                onChange={(e) => setEditTopic(e.target.value)}
+                placeholder="e.g. Graphs, DP"
+                className="w-full h-10 rounded-xl px-3 text-xs"
+              />
+            </FormField>
+            <FormField label="Week Label">
+              <input
+                value={editWeek}
+                onChange={(e) => setEditWeek(e.target.value)}
+                placeholder="e.g. Week 2"
+                className="w-full h-10 rounded-xl px-3 text-xs"
+              />
+            </FormField>
+          </div>
+          <FormField label="Statement / Notes">
+            <textarea
+              rows={4}
+              value={editStatement}
+              onChange={(e) => setEditStatement(e.target.value)}
+              className="w-full rounded-xl p-3 text-xs"
+            />
+          </FormField>
+        </form>
+      </BottomSheet>
     </div>
   );
 }

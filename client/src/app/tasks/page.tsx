@@ -17,6 +17,7 @@ import {
   Paperclip,
   Plus,
   Search,
+  Trash2,
   Upload,
   Users,
   X,
@@ -185,6 +186,25 @@ export default function TasksPage() {
     onError: (err: Error) => toast(err.message, 'error'),
   });
 
+  const deleteTask = useMutation({
+    mutationFn: (id: string) => apiFetch(`/tasks/${id}`, { method: 'DELETE' }),
+    onSuccess: async () => {
+      toast('Task deleted.', 'info');
+      await queryClient.invalidateQueries({ queryKey: ['tasks'] });
+      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+      await queryClient.invalidateQueries({ queryKey: ['schedule'] });
+    },
+    onError: (err: Error) => toast(err.message, 'error'),
+  });
+
+  function canDeleteTask(t: TaskItem): boolean {
+    if (!user) return false;
+    return (
+      t.ownerId === user.id ||
+      ['ADMIN', 'SUPERVISOR', 'TRACK_LEADER', 'MODERATOR'].includes(user.role)
+    );
+  }
+
   const createGroup = useMutation({
     mutationFn: () =>
       apiFetch('/groups', {
@@ -341,7 +361,24 @@ export default function TasksPage() {
               </Link>
             )}
           </div>
-          {isOverdue && <Badge tone="rose">Overdue</Badge>}
+          <div className="flex items-center gap-1">
+            {isOverdue && <Badge tone="rose">Overdue</Badge>}
+            {canDeleteTask(t) && (
+              <button
+                type="button"
+                aria-label={`Delete ${t.title}`}
+                onClick={() => {
+                  if (window.confirm(`Delete task "${t.title}"? This cannot be undone.`)) {
+                    deleteTask.mutate(t.id);
+                  }
+                }}
+                disabled={deleteTask.isPending}
+                className="h-6 w-6 rounded-lg text-muted hover:text-rose-500 hover:bg-rose-500/10 inline-flex items-center justify-center transition-colors"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
         </div>
 
         <Link href={`/tasks/${t.id}`} className="block group">
@@ -527,14 +564,13 @@ export default function TasksPage() {
             <div className="p-8 text-center text-sm text-muted">No tasks match your filters.</div>
           ) : (
             filtered.map((t) => (
-              <Link
+              <div
                 key={t.id}
-                href={`/tasks/${t.id}`}
                 className="p-4 flex flex-wrap items-center justify-between gap-3 hover:bg-elevated/50 transition-colors"
               >
-                <div className="min-w-0 flex-1 space-y-1">
+                <Link href={`/tasks/${t.id}`} className="min-w-0 flex-1 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="font-semibold text-sm">{t.title}</span>
+                    <span className="font-semibold text-sm hover:text-primary transition-colors">{t.title}</span>
                     <Badge tone={PRIORITY_TONE[t.priority] ?? 'blue'}>{t.priority}</Badge>
                     <Badge tone="cyan">{t.status.replace(/_/g, ' ')}</Badge>
                   </div>
@@ -543,11 +579,28 @@ export default function TasksPage() {
                     <span>{t.taskType}</span>
                     {t.attachments.length > 0 && <span>{t.attachments.length} attachment(s)</span>}
                   </div>
+                </Link>
+                <div className="flex items-center gap-3">
+                  <div className="text-xs font-mono text-muted">
+                    {t.dueDate ? t.dueDate.slice(0, 10) : 'No due date'}
+                  </div>
+                  {canDeleteTask(t) && (
+                    <button
+                      type="button"
+                      aria-label={`Delete ${t.title}`}
+                      onClick={() => {
+                        if (window.confirm(`Delete task "${t.title}"? This cannot be undone.`)) {
+                          deleteTask.mutate(t.id);
+                        }
+                      }}
+                      disabled={deleteTask.isPending}
+                      className="h-8 w-8 rounded-lg border border-border text-muted hover:text-rose-500 hover:border-rose-500/40 inline-flex items-center justify-center transition-colors"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                 </div>
-                <div className="text-xs font-mono text-muted">
-                  {t.dueDate ? t.dueDate.slice(0, 10) : 'No due date'}
-                </div>
-              </Link>
+              </div>
             ))
           )}
         </div>

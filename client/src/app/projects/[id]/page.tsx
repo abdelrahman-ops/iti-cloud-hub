@@ -141,6 +141,18 @@ export default function ProjectDetailPage() {
   const [taskDesc, setTaskDesc] = useState('');
   const [taskCriteria, setTaskCriteria] = useState('');
 
+  // Edit Project modal state
+  const [editProjectOpen, setEditProjectOpen] = useState(false);
+  const [editTitle, setEditTitle] = useState('');
+  const [editCourseName, setEditCourseName] = useState('');
+  const [editStatus, setEditStatus] = useState<'PLANNING' | 'ACTIVE' | 'IN_REVIEW' | 'COMPLETED' | 'ARCHIVED'>('ACTIVE');
+  const [editTeamSize, setEditTeamSize] = useState('2');
+  const [editStartDate, setEditStartDate] = useState('');
+  const [editDueDate, setEditDueDate] = useState('');
+  const [editDescription, setEditDescription] = useState('');
+  const [editObjectives, setEditObjectives] = useState('');
+  const [editInstructions, setEditInstructions] = useState('');
+
   const query = useQuery({
     queryKey: ['project', id],
     queryFn: () => apiFetch<ProjectDetailPayload>(`/projects/${id}`),
@@ -286,7 +298,52 @@ export default function ProjectDetailPage() {
       await queryClient.invalidateQueries({ queryKey: ['projects'] });
       router.push('/projects');
     },
+    onError: (err: Error) => toast(err.message, 'error'),
   });
+
+  const editProject = useMutation({
+    mutationFn: () =>
+      apiFetch(`/projects/${id}`, {
+        method: 'PATCH',
+        json: {
+          title: editTitle.trim(),
+          courseName: editCourseName.trim() || null,
+          status: editStatus,
+          teamSize: Number(editTeamSize) || 2,
+          startDate: editStartDate || null,
+          dueDate: editDueDate || null,
+          description: editDescription.trim() || null,
+          objectives: editObjectives.trim() || null,
+          instructions: editInstructions.trim() || null,
+        },
+      }),
+    onSuccess: async () => {
+      toast('Project updated!', 'success');
+      setEditProjectOpen(false);
+      await queryClient.invalidateQueries({ queryKey: ['project', id] });
+      await queryClient.invalidateQueries({ queryKey: ['projects'] });
+    },
+    onError: (err: Error) => toast(err.message, 'error'),
+  });
+
+  function openEditProjectModal() {
+    const p = query.data?.project;
+    if (!p) return;
+    setEditTitle(p.title);
+    setEditCourseName(p.courseName ?? '');
+    setEditStatus(
+      (['PLANNING', 'ACTIVE', 'IN_REVIEW', 'COMPLETED', 'ARCHIVED'].includes(p.status)
+        ? p.status
+        : 'ACTIVE') as typeof editStatus,
+    );
+    setEditTeamSize(String(p.teamSize || 2));
+    setEditStartDate(p.startDate ? p.startDate.slice(0, 10) : '');
+    setEditDueDate(p.dueDate ? p.dueDate.slice(0, 10) : '');
+    setEditDescription(p.description ?? '');
+    setEditObjectives(p.objectives ?? '');
+    setEditInstructions(p.instructions ?? '');
+    setEditProjectOpen(true);
+  }
 
   if (query.isLoading) return <Skeleton className="h-72 w-full rounded-3xl" />;
   const data = query.data;
@@ -356,7 +413,19 @@ export default function ProjectDetailPage() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => deleteProject.mutate()}
+                  onClick={openEditProjectModal}
+                  aria-label="Edit project"
+                  className="h-9 px-3.5 rounded-full border border-border bg-surface hover:bg-elevated text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Pencil className="h-3.5 w-3.5" /> Edit
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm(`Delete project "${project.title}" and all its teams?`)) {
+                      deleteProject.mutate();
+                    }
+                  }}
                   aria-label="Delete project"
                   className="h-9 w-9 rounded-full border border-rose-500/30 text-rose-500 hover:bg-rose-500/10 inline-flex items-center justify-center"
                 >
@@ -1054,6 +1123,128 @@ export default function ProjectDetailPage() {
               onChange={(e) => setTaskCriteria(e.target.value)}
               placeholder="e.g. Passes shellcheck + includes systemd timer unit"
               className="w-full h-10 rounded-xl px-3 text-xs"
+            />
+          </FormField>
+        </form>
+      </BottomSheet>
+
+      <BottomSheet
+        open={editProjectOpen}
+        onClose={() => setEditProjectOpen(false)}
+        size="xl"
+        title="Edit Project"
+        subtitle="Update project metadata, team size, status, dates, or brief."
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setEditProjectOpen(false)}
+              className="h-9 px-4 rounded-full border border-border bg-surface text-xs font-semibold"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              form="edit-project-form"
+              disabled={editProject.isPending || !editTitle.trim()}
+              className="h-9 px-5 rounded-full bg-primary text-white text-xs font-semibold disabled:opacity-60"
+            >
+              {editProject.isPending ? 'Saving...' : 'Save Project'}
+            </button>
+          </div>
+        }
+      >
+        <form
+          id="edit-project-form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            editProject.mutate();
+          }}
+          className="space-y-4"
+        >
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            <FormField label="Project Title" required>
+              <input
+                required
+                value={editTitle}
+                onChange={(e) => setEditTitle(e.target.value)}
+                className="w-full h-10 rounded-xl px-3 text-sm"
+              />
+            </FormField>
+            <FormField label="Course Name">
+              <input
+                value={editCourseName}
+                onChange={(e) => setEditCourseName(e.target.value)}
+                placeholder="e.g. Red Hat System Administration I"
+                className="w-full h-10 rounded-xl px-3 text-sm"
+              />
+            </FormField>
+          </div>
+
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
+            <FormField label="Status">
+              <select
+                value={editStatus}
+                onChange={(e) => setEditStatus(e.target.value as typeof editStatus)}
+                className="w-full h-10 rounded-xl px-3 text-xs"
+              >
+                <option value="PLANNING">Planning</option>
+                <option value="ACTIVE">Active</option>
+                <option value="IN_REVIEW">In Review</option>
+                <option value="COMPLETED">Completed</option>
+                <option value="ARCHIVED">Archived</option>
+              </select>
+            </FormField>
+            <FormField label="Team Size">
+              <input
+                type="number"
+                min={1}
+                max={22}
+                value={editTeamSize}
+                onChange={(e) => setEditTeamSize(e.target.value)}
+                className="w-full h-10 rounded-xl px-3 text-xs"
+              />
+            </FormField>
+            <FormField label="Start Date">
+              <input
+                type="date"
+                value={editStartDate}
+                onChange={(e) => setEditStartDate(e.target.value)}
+                className="w-full h-10 rounded-xl px-3 text-xs"
+              />
+            </FormField>
+            <FormField label="Due Date">
+              <input
+                type="date"
+                value={editDueDate}
+                onChange={(e) => setEditDueDate(e.target.value)}
+                className="w-full h-10 rounded-xl px-3 text-xs"
+              />
+            </FormField>
+          </div>
+
+          <FormField label="Description">
+            <textarea
+              rows={3}
+              value={editDescription}
+              onChange={(e) => setEditDescription(e.target.value)}
+              className="w-full rounded-xl p-3 text-xs"
+            />
+          </FormField>
+          <FormField label="Objectives">
+            <textarea
+              rows={2}
+              value={editObjectives}
+              onChange={(e) => setEditObjectives(e.target.value)}
+              className="w-full rounded-xl p-3 text-xs"
+            />
+          </FormField>
+          <FormField label="Instructions">
+            <textarea
+              rows={3}
+              value={editInstructions}
+              onChange={(e) => setEditInstructions(e.target.value)}
+              className="w-full rounded-xl p-3 text-xs"
             />
           </FormField>
         </form>
