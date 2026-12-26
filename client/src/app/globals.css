@@ -1,0 +1,214 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ============================================================================
+ * Centralized Dual-Theme Token System
+ * Sets `color-scheme` so native <select>, <option>, date/time pickers, and
+ * scrollbars automatically match Light & Dark modes.
+ * ============================================================================ */
+:root {
+  color-scheme: light;
+  --bg-canvas: #f2f5fc;
+  --bg-canvas-rgb: 242 245 252;
+  --bg-sidebar: #11182d;
+  --bg-sidebar-rgb: 17 24 45;
+  --bg-surface: #ffffff;
+  --bg-surface-rgb: 255 255 255;
+  --bg-elevated: #edf1fa;
+  --bg-elevated-rgb: 237 241 250;
+  --bg-input: #f6f8fd;
+  --border-subtle: #e2e8f5;
+  --border-subtle-rgb: 226 232 245;
+  --border-strong: #c7d1e6;
+  --text-primary: #141c33;
+  --text-primary-rgb: 20 28 51;
+  --text-secondary: #5c6a88;
+  --text-secondary-rgb: 92 106 136;
+  --brand-primary: #5b5fef;
+  --brand-primary-rgb: 91 95 239;
+  --brand-primary-hover: #484cd6;
+  --brand-primary-hover-rgb: 72 76 214;
+  --brand-primary-soft: rgba(91, 95, 239, 0.12);
+  --brand-accent: #0ea5e9;
+  --brand-accent-rgb: 14 165 233;
+  --shadow-soft: 0 6px 24px -4px rgba(17, 24, 45, 0.06), 0 1px 3px rgba(17, 24, 45, 0.03);
+  --shadow-float: 0 18px 42px -10px rgba(17, 24, 45, 0.13), 0 4px 12px rgba(91, 95, 239, 0.08);
+}
+
+html.dark {
+  color-scheme: dark;
+  --bg-canvas: #0d1323;
+  --bg-canvas-rgb: 13 19 35;
+  --bg-sidebar: #090e1c;
+  --bg-sidebar-rgb: 9 14 28;
+  --bg-surface: #151e36;
+  --bg-surface-rgb: 21 30 54;
+  --bg-elevated: #1e2a4a;
+  --bg-elevated-rgb: 30 42 74;
+  --bg-input: #0f172b;
+  --border-subtle: #263356;
+  --border-subtle-rgb: 38 51 86;
+  --border-strong: #374978;
+  --text-primary: #eef2ff;
+  --text-primary-rgb: 238 242 255;
+  --text-secondary: #9aa9c9;
+  --text-secondary-rgb: 154 169 201;
+  --brand-primary: #7478ff;
+  --brand-primary-rgb: 116 120 255;
+  --brand-primary-hover: #6064f0;
+  --brand-primary-hover-rgb: 96 100 240;
+  --brand-primary-soft: rgba(116, 120, 255, 0.18);
+  --brand-accent: #38bdf8;
+  --brand-accent-rgb: 56 189 248;
+  --shadow-soft: 0 8px 28px -6px rgba(3, 6, 18, 0.45);
+  --shadow-float: 0 20px 48px -12px rgba(3, 6, 18, 0.65);
+}
+
+@layer base {
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  html,
+  body {
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg-canvas);
+    color: var(--text-primary);
+    /* IMPORTANT: use clip instead of hidden so position:sticky/fixed & main page scroll never break! */
+    overflow-x: clip;
+    min-height: 100dvh;
+    transition: background-color 200ms ease, color 200ms ease;
+    scrollbar-width: thin;
+    scrollbar-color: color-mix(in srgb, var(--text-secondary) 35%, transparent) transparent;
+  }
+
+  /* Guarantee ALL native form elements match the active theme cleanly */
+  input:not([type='checkbox']):not([type='radio']),
+  select,
+  textarea {
+    background-color: var(--bg-input);
+    color: var(--text-primary);
+    border: 1px solid var(--border-subtle);
+    outline: none;
+    transition: border-color 150ms ease, box-shadow 150ms ease, background-color 150ms ease;
+  }
+
+  input:not([type='checkbox']):not([type='radio'])::placeholder,
+  textarea::placeholder {
+    color: var(--text-secondary);
+    opacity: 0.72;
+  }
+
+  input:not([type='checkbox']):not([type='radio']):focus,
+  select:focus,
+  textarea:focus {
+    border-color: var(--brand-primary);
+    box-shadow: 0 0 0 3px var(--brand-primary-soft);
+  }
+
+  select option {
+    background-color: var(--bg-surface);
+    color: var(--text-primary);
+  }
+
+  input:disabled,
+  select:disabled,
+  textarea:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display), var(--font-sans), system-ui, sans-serif;
+}
+
+.pb-safe {
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+.glass-surface {
+  background: color-mix(in srgb, var(--bg-surface) 90%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+}
+
+.comfy-card {
+  background-color: var(--bg-surface);
+  border: 1px solid color-mix(in srgb, var(--border-subtle) 70%, transparent);
+  box-shadow: var(--shadow-soft);
+  border-radius: 1.5rem;
+}
+
+.folder-tab-notch {
+  position: relative;
+  border-top-left-radius: 0 !important;
+}
+.folder-tab-notch::before {
+  content: '';
+  position: absolute;
+  top: -11px;
+  left: 0;
+  width: 44%;
+  height: 12px;
+  border-radius: 10px 12px 0 0;
+  background-color: inherit;
+}
+
+.kicker {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--brand-primary);
+  font-weight: 600;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Polished Slim Scrollbar System (Light, Dark & Midnight Sidebar) */
+::-webkit-scrollbar,
+.custom-scrollbar::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track,
+.custom-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb,
+.custom-scrollbar::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--text-secondary) 30%, transparent);
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover,
+.custom-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--brand-primary) 65%, var(--text-secondary));
+}
+
+.sidebar-scrollbar {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.28) transparent;
+}
+.sidebar-scrollbar::-webkit-scrollbar {
+  width: 5px;
+}
+.sidebar-scrollbar::-webkit-scrollbar-track {
+  background: transparent;
+}
+.sidebar-scrollbar::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.26);
+  border-radius: 9999px;
+}
+.sidebar-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: rgba(129, 140, 248, 0.6);
+}

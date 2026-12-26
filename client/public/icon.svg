@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="12" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#1E1B4B"/>
+      <stop offset="0.52" stop-color="#4338CA"/>
+      <stop offset="1" stop-color="#0EA5E9"/>
+    </linearGradient>
+    <linearGradient id="cloudFill" x1="28" y1="30" x2="102" y2="92" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="1" stop-color="#DBEAFE"/>
+    </linearGradient>
+    <linearGradient id="spark" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#38BDF8"/>
+      <stop offset="1" stop-color="#6366F1"/>
+    </linearGradient>
+  </defs>
+  <rect width="128" height="128" rx="30" fill="url(#bg)"/>
+  <rect x="4" y="4" width="120" height="120" rx="26" stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="2"/>
+  <!-- Isometric technical cloud shell -->
+  <path
+    d="M39 89H90.5C100.717 89 109 80.717 109 70.5C109 61.07 101.948 53.285 92.828 52.14C89.51 39.41 77.943 30 64.167 30C47.782 30 34.5 43.282 34.5 59.667C34.5 60.15 34.512 60.63 34.535 61.108C25.676 63.24 19 71.212 19 80.75C19 85.306 22.694 89 27.25 89H39Z"
+    fill="url(#cloudFill)"
+  />
+  <!-- Crisp terminal prompt inside cloud: >_ -->
+  <path
+    d="M47 62L57 70L47 78"
+    stroke="#1E1B4B"
+    stroke-width="6.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <line
+    x1="64"
+    y1="78"
+    x2="81"
+    y2="78"
+    stroke="#4F46E5"
+    stroke-width="6.5"
+    stroke-linecap="round"
+  />
+  <!-- Orbiting cloud node dot -->
+  <circle cx="96" cy="34" r="6" fill="#38BDF8" stroke="#FFFFFF" stroke-width="2.5"/>
+</svg>
