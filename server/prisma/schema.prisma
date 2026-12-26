@@ -1,0 +1,1401 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// =============================================================================
+// Identity, Auth & Profiles
+// =============================================================================
+
+enum UserRole {
+  VISITOR
+  MEMBER
+  MODERATOR
+  COURSE_INSTRUCTOR
+  TRACK_LEADER
+  SUPERVISOR
+  ADMIN
+}
+
+model User {
+  id               String   @id @default(cuid())
+  role             UserRole @default(MEMBER)
+  nickname         String   @unique
+  avatar           String   @default("penguin")
+  avatarUrl        String?
+  avatarAssetId    String?  @unique
+  title            String   @default("Cloud Explorer")
+  favoriteTech     String?
+  bio              String?
+  isPublic         Boolean  @default(true)
+  rosterMemberId   String?  @unique
+  recoveryCodeHash String?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  rosterMember          CohortMember?        @relation("UserRosterLink", fields: [rosterMemberId], references: [id], onDelete: SetNull)
+
+  sessions              Session[]
+  achievements          UserAchievement[]
+  problemProgress       ProblemProgress[]
+  helpRequests          ProblemHelpRequest[]
+  bookmarks             Bookmark[]
+  personalReminders     PersonalReminder[]
+  announcementsAuthored Announcement[]       @relation("AnnouncementAuthor")
+  announcementsConfirm  Announcement[]       @relation("AnnouncementConfirmer")
+  notifications         Notification[]
+  notificationPref      NotificationPreference?
+  pushSubscriptions     PushSubscription[]
+  storageAssets         StorageAsset[]             @relation("StorageAssetUploader")
+  storageUploadIntents  StorageUploadIntent[]
+  busConfirmations      BusConfirmation[]
+  busRoutesConfirmed    BusRoute[]           @relation("BusRouteConfirmer")
+  communityPosts        CommunityPost[]
+  comments              Comment[]
+  reportsFiled          Report[]             @relation("ReportReporter")
+  reportsResolved       Report[]             @relation("ReportResolver")
+  examsCreated          Exam[]               @relation("ExamCreator")
+  commandsCreated       CommandEntry[]       @relation("CommandAuthor")
+  syncRunsTriggered     SyncRun[]            @relation("SyncRunTrigger")
+  courseInstructorships CourseInstructorAssignment[] @relation("CourseInstructorUser")
+  courseInstructorsAssigned CourseInstructorAssignment[] @relation("CourseInstructorAssigner")
+
+  @@index([role])
+  @@index([createdAt])
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  userId     String
+  tokenHash  String   @unique
+  expiresAt  DateTime
+  lastSeenAt DateTime @default(now())
+  userAgent  String?
+  createdAt  DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model UserAchievement {
+  id         String   @id @default(cuid())
+  userId     String
+  code       String
+  unlockedAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, code])
+  @@index([userId])
+}
+
+// =============================================================================
+// External Google Integrations & Synchronization Engine
+// =============================================================================
+
+enum IntegrationType {
+  GOOGLE_SHEETS_SCHEDULE
+  GOOGLE_SHEETS_PROBLEMS
+  GOOGLE_DRIVE_FOLDER
+}
+
+enum SyncStatus {
+  IDLE
+  RUNNING
+  SUCCESS
+  PARTIAL
+  FAILED
+  AWAITING_CREDENTIALS
+}
+
+enum SyncTrigger {
+  SCHEDULED
+  MANUAL
+  FIXTURE
+}
+
+model ExternalIntegration {
+  id            String          @id @default(cuid())
+  key           String          @unique
+  type          IntegrationType
+  name          String
+  sourceId      String
+  sheetName     String?
+  columnMapping Json            @default("{}")
+  isEnabled     Boolean         @default(true)
+  lastSyncAt    DateTime?
+  lastSuccessAt DateTime?
+  lastStatus    SyncStatus      @default(AWAITING_CREDENTIALS)
+  lastError     String?
+  metadata      Json            @default("{}")
+  createdAt     DateTime        @default(now())
+  updatedAt     DateTime        @updatedAt
+
+  syncRuns         SyncRun[]
+  scheduleVersions ScheduleVersion[]
+  problemSets      ProblemSet[]
+  resources        Resource[]
+
+  @@index([type])
+  @@index([lastStatus])
+}
+
+model SyncRun {
+  id                String      @id @default(cuid())
+  integrationId     String
+  trigger           SyncTrigger @default(SCHEDULED)
+  triggeredByUserId String?
+  status            SyncStatus  @default(RUNNING)
+  startedAt         DateTime    @default(now())
+  finishedAt        DateTime?
+  itemsProcessed    Int         @default(0)
+  itemsAdded        Int         @default(0)
+  itemsUpdated      Int         @default(0)
+  itemsRemoved      Int         @default(0)
+  checksum          String?
+  summary           Json        @default("{}")
+  errorMessage      String?
+
+  integration      ExternalIntegration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+  triggeredBy      User?               @relation("SyncRunTrigger", fields: [triggeredByUserId], references: [id], onDelete: SetNull)
+  errors           SyncError[]
+  scheduleVersions ScheduleVersion[]
+
+  @@index([integrationId, startedAt])
+  @@index([status])
+}
+
+model SyncError {
+  id           String   @id @default(cuid())
+  syncRunId    String
+  rowReference String?
+  code         String
+  message      String
+  details      Json     @default("{}")
+  createdAt    DateTime @default(now())
+
+  syncRun SyncRun @relation(fields: [syncRunId], references: [id], onDelete: Cascade)
+
+  @@index([syncRunId])
+}
+
+// =============================================================================
+// Weekly Schedule & Change Detection
+// =============================================================================
+
+enum ScheduleEventType {
+  LECTURE
+  LAB
+  EXAM
+  WORKSHOP
+  DEADLINE
+  EVENT
+  OTHER
+}
+
+enum ScheduleChangeType {
+  ADDED
+  MOVED_DAY
+  TIME_CHANGED
+  INSTRUCTOR_CHANGED
+  LOCATION_CHANGED
+  TITLE_CHANGED
+  CANCELLED
+  RESTORED
+  UPDATED
+}
+
+model ScheduleVersion {
+  id             String   @id @default(cuid())
+  integrationId  String
+  syncRunId      String?
+  versionNumber  Int
+  weekLabel      String?
+  sourceChecksum String
+  isCurrent      Boolean  @default(false)
+  changesSummary Json     @default("{}")
+  createdAt      DateTime @default(now())
+
+  integration ExternalIntegration @relation(fields: [integrationId], references: [id], onDelete: Cascade)
+  syncRun     SyncRun?            @relation(fields: [syncRunId], references: [id], onDelete: SetNull)
+  events      ScheduleEvent[]
+  diffsTo     ScheduleDiff[]      @relation("DiffToVersion")
+  diffsFrom   ScheduleDiff[]      @relation("DiffFromVersion")
+
+  @@unique([integrationId, versionNumber])
+  @@index([integrationId, isCurrent])
+  @@index([createdAt])
+}
+
+model ScheduleEvent {
+  id              String            @id @default(cuid())
+  versionId       String
+  externalKey     String
+  sourceRowNumber Int?
+  title           String
+  eventType       ScheduleEventType @default(LECTURE)
+  dayOfWeek       String
+  eventDate       String?
+  startTime       String
+  endTime         String
+  instructor      String?
+  location        String?
+  trackOrGroup    String?
+  notes           String?
+  isCancelled     Boolean           @default(false)
+  rawData         Json              @default("{}")
+  createdAt       DateTime          @default(now())
+
+  version ScheduleVersion @relation(fields: [versionId], references: [id], onDelete: Cascade)
+
+  @@unique([versionId, externalKey])
+  @@index([versionId, dayOfWeek])
+  @@index([externalKey])
+}
+
+model ScheduleDiff {
+  id            String             @id @default(cuid())
+  fromVersionId String?
+  toVersionId   String
+  externalKey   String
+  changeType    ScheduleChangeType
+  eventTitle    String
+  fieldChanges  Json               @default("[]")
+  createdAt     DateTime           @default(now())
+
+  fromVersion ScheduleVersion? @relation("DiffFromVersion", fields: [fromVersionId], references: [id], onDelete: SetNull)
+  toVersion   ScheduleVersion  @relation("DiffToVersion", fields: [toVersionId], references: [id], onDelete: Cascade)
+
+  @@index([toVersionId])
+  @@index([changeType])
+}
+
+// =============================================================================
+// Problem Solving (Shared Definitions vs. Independent Personal Progress)
+// =============================================================================
+
+enum ProblemDifficulty {
+  EASY
+  MEDIUM
+  HARD
+  UNKNOWN
+}
+
+enum ProgressStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  SOLVED
+  NEED_HELP
+  REVIEWED
+}
+
+model ProblemSet {
+  id             String   @id @default(cuid())
+  integrationId  String?
+  externalKey    String   @unique
+  title          String
+  description    String?
+  weekLabel      String?
+  sourceSheetUrl String?
+  isArchived     Boolean  @default(false)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  integration ExternalIntegration? @relation(fields: [integrationId], references: [id], onDelete: SetNull)
+  problems    Problem[]
+
+  @@index([integrationId])
+  @@index([isArchived])
+}
+
+model Problem {
+  id              String            @id @default(cuid())
+  problemSetId    String
+  externalKey     String            @unique
+  sourceRowNumber Int?
+  sourceSheetName String?
+  problemNumber   String?
+  title           String
+  statement       String?
+  description     String?
+  topic           String?
+  difficulty      ProblemDifficulty @default(UNKNOWN)
+  assignedAt      DateTime?
+  deadlineAt      DateTime?
+  references      Json              @default("[]")
+  externalUrl     String?
+  extraColumns    Json              @default("{}")
+  isArchived      Boolean           @default(false)
+  lastSyncedAt    DateTime?
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+
+  problemSet        ProblemSet           @relation(fields: [problemSetId], references: [id], onDelete: Cascade)
+  progressRecords   ProblemProgress[]
+  helpRequests      ProblemHelpRequest[]
+  personalReminders PersonalReminder[]
+
+  @@index([problemSetId])
+  @@index([topic])
+  @@index([difficulty])
+  @@index([deadlineAt])
+  @@index([isArchived])
+}
+
+model ProblemProgress {
+  id                 String         @id @default(cuid())
+  problemId          String
+  userId             String
+  status             ProgressStatus @default(NOT_STARTED)
+  notes              String?
+  solutionUrl        String?
+  leetcodeUrl        String?
+  verificationStatus String         @default("SELF_REPORTED")
+  solvedAt           DateTime?
+  createdAt          DateTime       @default(now())
+  updatedAt          DateTime       @updatedAt
+
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([problemId, userId])
+  @@index([userId, status])
+  @@index([problemId])
+}
+
+model ProblemHelpRequest {
+  id         String    @id @default(cuid())
+  problemId  String
+  userId     String
+  message    String
+  isResolved Boolean   @default(false)
+  resolvedAt DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([problemId, isResolved])
+  @@index([userId])
+}
+
+// =============================================================================
+// Materials Library & Google Drive Metadata
+// =============================================================================
+
+enum ResourceSourceType {
+  GOOGLE_DRIVE
+  EXTERNAL_LINK
+}
+
+enum EmbedStatus {
+  EMBEDDABLE
+  RESTRICTED
+  UNSUPPORTED
+  MISSING
+  UNKNOWN
+}
+
+model Resource {
+  id               String             @id @default(cuid())
+  sourceType       ResourceSourceType @default(GOOGLE_DRIVE)
+  driveFileId      String?            @unique
+  integrationId    String?
+  title            String
+  description      String?
+  mimeType         String?
+  fileCategory     String             @default("OTHER")
+  subject          String             @default("General")
+  folderPath       String?
+  contributor      String?
+  webViewLink      String
+  embedUrl         String?
+  embedStatus      EmbedStatus        @default(UNKNOWN)
+  embedHint        String?
+  driveModifiedAt  DateTime?
+  sizeBytes        Int?
+  isMissing        Boolean            @default(false)
+  isBrokenReported Boolean            @default(false)
+  lastSyncedAt     DateTime?
+  createdAt        DateTime           @default(now())
+  updatedAt        DateTime           @updatedAt
+
+  integration   ExternalIntegration? @relation(fields: [integrationId], references: [id], onDelete: SetNull)
+  bookmarks     Bookmark[]
+  storageAssets StorageAsset[]
+
+  @@index([subject])
+  @@index([fileCategory])
+  @@index([driveModifiedAt])
+  @@index([isMissing])
+}
+
+model Bookmark {
+  id         String   @id @default(cuid())
+  userId     String
+  resourceId String
+  createdAt  DateTime @default(now())
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  resource Resource @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, resourceId])
+  @@index([userId])
+}
+
+// =============================================================================
+// Exams, Deadlines & Personal Reminders
+// =============================================================================
+
+enum ExamType {
+  EXAM
+  QUIZ
+  PROJECT
+  ASSIGNMENT
+  MILESTONE
+}
+
+model Exam {
+  id                 String    @id @default(cuid())
+  title              String
+  subject            String
+  examType           ExamType  @default(EXAM)
+  description        String?
+  startsAt           DateTime
+  endsAt             DateTime?
+  location           String?
+  syllabus           String?
+  relatedResourceIds Json      @default("[]")
+  createdById        String?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  createdBy User?              @relation("ExamCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  reminders PersonalReminder[]
+
+  @@index([startsAt])
+  @@index([subject])
+}
+
+model PersonalReminder {
+  id        String   @id @default(cuid())
+  userId    String
+  examId    String?
+  problemId String?
+  title     String
+  remindAt  DateTime
+  isSent    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  exam    Exam?    @relation(fields: [examId], references: [id], onDelete: Cascade)
+  problem Problem? @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isSent])
+  @@index([remindAt, isSent])
+}
+
+// =============================================================================
+// Announcements & Notifications
+// =============================================================================
+
+enum VerificationLevel {
+  OFFICIAL
+  MODERATOR_CONFIRMED
+  COMMUNITY_REPORT
+}
+
+enum AnnouncementPriority {
+  LOW
+  NORMAL
+  HIGH
+  URGENT
+}
+
+model Announcement {
+  id            String               @id @default(cuid())
+  title         String
+  body          String
+  category      String               @default("General")
+  verification  VerificationLevel    @default(COMMUNITY_REPORT)
+  priority      AnnouncementPriority @default(NORMAL)
+  pinned        Boolean              @default(false)
+  authorId      String
+  confirmedById String?
+  createdAt     DateTime             @default(now())
+  updatedAt     DateTime             @updatedAt
+
+  author      User  @relation("AnnouncementAuthor", fields: [authorId], references: [id], onDelete: Cascade)
+  confirmedBy User? @relation("AnnouncementConfirmer", fields: [confirmedById], references: [id], onDelete: SetNull)
+
+  @@index([pinned, createdAt])
+  @@index([verification])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  type      String
+  title     String
+  body      String
+  link      String?
+  dedupeKey String?  @unique
+  metadata  Json     @default("{}")
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user           User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  pushDeliveries PushDeliveryJob[]
+
+  @@index([userId, isRead, createdAt])
+}
+
+model NotificationPreference {
+  id               String   @id @default(cuid())
+  userId           String   @unique
+  scheduleChanges  Boolean  @default(true)
+  announcements    Boolean  @default(true)
+  examReminders    Boolean  @default(true)
+  problemDeadlines Boolean  @default(true)
+  communityReplies Boolean  @default(true)
+  updatedAt        DateTime @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// =============================================================================
+// Bus Information (Read-only info & community confirmations; no booking data)
+// =============================================================================
+
+enum BusStatus {
+  BOOKING_OPEN
+  SEATS_AVAILABLE
+  FULL
+  DELAYED
+  DEPARTED
+}
+
+model BusRoute {
+  id                  String    @id @default(cuid())
+  name                String
+  departurePoint      String
+  destination         String
+  scheduleTimes       Json      @default("[]")
+  bookingPortalUrl    String?
+  bookingDeadlineNote String?
+  statusNote          String?
+  lastConfirmedAt     DateTime?
+  lastConfirmedById   String?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  lastConfirmedBy User?             @relation("BusRouteConfirmer", fields: [lastConfirmedById], references: [id], onDelete: SetNull)
+  confirmations   BusConfirmation[]
+}
+
+model BusConfirmation {
+  id        String    @id @default(cuid())
+  routeId   String
+  userId    String
+  status    BusStatus
+  note      String?
+  createdAt DateTime  @default(now())
+
+  route BusRoute @relation(fields: [routeId], references: [id], onDelete: Cascade)
+  user  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([routeId, createdAt])
+}
+
+// =============================================================================
+// Community, Comments & Moderation Reports
+// =============================================================================
+
+enum PostCategory {
+  QUESTION
+  DISCUSSION
+  STUDY_TIP
+  SHARED_NOTE
+  SHOWCASE
+}
+
+model CommunityPost {
+  id          String       @id @default(cuid())
+  authorId    String
+  category    PostCategory @default(DISCUSSION)
+  title       String
+  body        String
+  tags        Json         @default("[]")
+  codeSnippet String?
+  externalUrl String?
+  isPinned    Boolean      @default(false)
+  isHidden    Boolean      @default(false)
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+
+  author   User      @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  comments Comment[]
+
+  @@index([category, createdAt])
+  @@index([isHidden])
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  postId    String
+  authorId  String
+  body      String
+  isHidden  Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  post   CommunityPost @relation(fields: [postId], references: [id], onDelete: Cascade)
+  author User          @relation(fields: [authorId], references: [id], onDelete: Cascade)
+
+  @@index([postId, createdAt])
+}
+
+enum ReportTargetType {
+  POST
+  COMMENT
+  RESOURCE
+  ANNOUNCEMENT
+  HELP_REQUEST
+}
+
+enum ReportStatus {
+  OPEN
+  REVIEWED
+  RESOLVED
+  DISMISSED
+}
+
+model Report {
+  id           String           @id @default(cuid())
+  reporterId   String
+  targetType   ReportTargetType
+  targetId     String
+  reason       String
+  details      String?
+  status       ReportStatus     @default(OPEN)
+  resolvedById String?
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  reporter   User  @relation("ReportReporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  resolvedBy User? @relation("ReportResolver", fields: [resolvedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt])
+  @@index([targetType, targetId])
+}
+
+// =============================================================================
+// Command Vault
+// =============================================================================
+
+model CommandEntry {
+  id          String   @id @default(cuid())
+  category    String
+  title       String
+  command     String
+  explanation String
+  example     String
+  tags        Json     @default("[]")
+  authorId    String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  author User? @relation("CommandAuthor", fields: [authorId], references: [id], onDelete: SetNull)
+
+  @@index([category])
+}
+
+// =============================================================================
+// Daily Problem-Solving Rotation (Code & Explain), Roster & YouTube Videos
+// =============================================================================
+
+enum AssignmentStatus {
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  MISSED
+  CANCELLED
+}
+
+enum VideoReviewStatus {
+  NOT_SUBMITTED
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  NEEDS_CORRECTION
+}
+
+enum AssignmentSource {
+  SHEET
+  GENERATED
+  MANUAL
+}
+
+model CohortMember {
+  id                String   @id @default(cuid())
+  displayName       String   @unique
+  nickname          String?
+  avatar            String   @default("penguin")
+  isActive          Boolean  @default(true)
+  leadershipRole    String   @default("NONE")
+  githubUrl         String?
+  youtubeChannelUrl String?
+  sortOrder         Int      @default(0)
+  sourceColumnName  String?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  linkedUser         User?                      @relation("UserRosterLink")
+  slots              AssignmentSlot[]
+  solves             CohortSolve[]
+  absences           RotationAbsence[]
+  projectMemberships ProjectTeamMember[]
+  projectTeamsLed    ProjectTeam[]              @relation("ProjectTeamLeader")
+  projectHistory     ProjectAssignmentHistory[]
+
+  @@index([isActive, sortOrder])
+}
+
+model RotationSettings {
+  id                     String   @id @default("default")
+  activeWeekdays         Json     @default("[0,1,2,3,4]")
+  studentsPerDay         Int      @default(2)
+  timezone               String   @default("Africa/Cairo")
+  submissionDeadlineHour Int      @default(23)
+  rotationStartDate      String?
+  updatedAt              DateTime @updatedAt
+}
+
+model TrainingDayOverride {
+  id            String   @id @default(cuid())
+  date          String   @unique // YYYY-MM-DD
+  isTrainingDay Boolean
+  reason        String?
+  createdAt     DateTime @default(now())
+}
+
+model RotationAbsence {
+  id        String   @id @default(cuid())
+  memberId  String
+  startDate String   // YYYY-MM-DD inclusive
+  endDate   String   // YYYY-MM-DD inclusive
+  reason    String?
+  createdAt DateTime @default(now())
+
+  member CohortMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@index([memberId, startDate, endDate])
+}
+
+model DailyAssignment {
+  id          String           @id @default(cuid())
+  date        String           @unique // YYYY-MM-DD
+  dateLabel   String?
+  source      AssignmentSource @default(GENERATED)
+  status      AssignmentStatus @default(SCHEDULED)
+  isPublished Boolean          @default(true)
+  notes       String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  slots            AssignmentSlot[]
+  videoSubmissions VideoSubmission[]
+
+  @@index([date])
+  @@index([status])
+}
+
+model AssignmentSlot {
+  id                 String   @id @default(cuid())
+  assignmentId       String
+  memberId           String
+  slotIndex          Int      @default(0)
+  slotStatus         String   @default("SCHEDULED")
+  problemId          String?
+  problemTitle       String?
+  problemUrl         String?
+  problemExternalKey String?
+  reassignedFromId   String?
+  reassignReason     String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  assignment       DailyAssignment   @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  member           CohortMember      @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  solves           CohortSolve[]
+  videoSubmissions VideoSubmission[]
+
+  @@unique([assignmentId, memberId])
+  @@unique([assignmentId, slotIndex])
+  @@index([memberId])
+  @@index([problemExternalKey])
+}
+
+model CohortSolve {
+  id                 String    @id @default(cuid())
+  slotId             String
+  memberId           String
+  solved             Boolean   @default(false)
+  submissionUrl      String?
+  verificationStatus String    @default("SHEET_SYNCED")
+  markedByUserId     String?
+  solvedAt           DateTime?
+  updatedAt          DateTime  @updatedAt
+
+  slot   AssignmentSlot @relation(fields: [slotId], references: [id], onDelete: Cascade)
+  member CohortMember   @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@unique([slotId, memberId])
+  @@index([memberId, solved])
+}
+
+model VideoSubmission {
+  id             String            @id @default(cuid())
+  assignmentId   String
+  slotId         String?
+  youtubeUrl     String?
+  videoId        String?
+  thumbnailUrl   String?
+  embedUrl       String?
+  title          String
+  description    String?
+  problemKeys    Json              @default("[]")
+  reviewStatus   VideoReviewStatus @default(SUBMITTED)
+  reviewNote     String?
+  submittedByRef String?
+  submittedAt    DateTime          @default(now())
+  reviewedAt     DateTime?
+  source         AssignmentSource  @default(MANUAL)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  assignment DailyAssignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  slot       AssignmentSlot? @relation(fields: [slotId], references: [id], onDelete: SetNull)
+
+  @@unique([assignmentId, slotId])
+  @@index([reviewStatus])
+  @@index([assignmentId])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actorName  String?
+  action     String
+  entityType String
+  entityId   String?
+  details    Json     @default("{}")
+  createdAt  DateTime @default(now())
+
+  @@index([entityType, createdAt])
+}
+
+// =============================================================================
+// Unified Planning: Cohort & Personal Calendar Events, Tasks, Course Artifacts & Web Push
+// =============================================================================
+
+enum ContentVisibility {
+  OFFICIAL
+  COHORT
+  PERSONAL
+}
+
+enum TaskStatus {
+  BACKLOG
+  TODO
+  IN_PROGRESS
+  BLOCKED
+  IN_REVIEW
+  COMPLETED
+  CANCELLED
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum TaskType {
+  ASSIGNMENT
+  LAB
+  PRACTICAL
+  PROJECT
+  RESEARCH
+  EXAM_PREP
+  READING
+  PRESENTATION
+  PERSONAL
+  OTHER
+}
+
+enum AttachmentKind {
+  UPLOAD
+  DRIVE_LINK
+  GITHUB_LINK
+  YOUTUBE_LINK
+  EXTERNAL_LINK
+}
+
+model TaskGroup {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  courseName  String?
+  ownerId     String
+  ownerName   String
+  memberIds   Json     @default("[]")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  tasks Task[]
+
+  @@index([ownerId])
+}
+
+model CalendarEvent {
+  id          String            @id @default(cuid())
+  ownerId     String
+  ownerName   String
+  visibility  ContentVisibility @default(PERSONAL)
+  title       String
+  description String?
+  eventType   String            @default("STUDY_SESSION")
+  courseName  String?
+  date        String            // YYYY-MM-DD
+  startTime   String?           // HH:mm
+  endTime     String?           // HH:mm
+  isAllDay    Boolean           @default(false)
+  location    String?
+  url         String?
+  tags        Json              @default("[]")
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  @@index([date])
+  @@index([visibility, ownerId])
+  @@index([courseName])
+}
+
+model Task {
+  id                 String            @id @default(cuid())
+  slug               String?           @unique
+  ownerId            String
+  ownerName          String
+  visibility         ContentVisibility @default(PERSONAL)
+  groupId            String?
+  projectId          String?
+  projectTeamId      String?
+  title              String
+  summary            String?
+  description        String?
+  instructions       String?
+  completionCriteria String?
+  taskType           TaskType          @default(ASSIGNMENT)
+  courseName         String?
+  topic              String?
+  startDate          DateTime?
+  dueDate            DateTime?
+  timezone           String            @default("Africa/Cairo")
+  estimatedMinutes   Int?
+  priority           TaskPriority      @default(MEDIUM)
+  status             TaskStatus        @default(TODO)
+  assignmentMode     String            @default("INDIVIDUAL")
+  allowResubmission  Boolean           @default(true)
+  isDraft            Boolean           @default(false)
+  isPublicShared     Boolean           @default(false)
+  shareToken         String?           @unique
+  sharedAt           DateTime?
+  linkedUrl          String?
+  tags               Json              @default("[]")
+  assigneeIds        Json              @default("[]")
+  checklist          Json              @default("[]")
+  requirements       Json              @default("[]")
+  deliveryConfig     Json              @default("[]")
+  createdAt          DateTime          @default(now())
+  updatedAt          DateTime          @updatedAt
+
+  group         TaskGroup?       @relation(fields: [groupId], references: [id], onDelete: SetNull)
+  project       Project?         @relation(fields: [projectId], references: [id], onDelete: SetNull)
+  projectTeam   ProjectTeam?     @relation(fields: [projectTeamId], references: [id], onDelete: SetNull)
+  attachments   TaskAttachment[]
+  comments      TaskComment[]
+  submissions   TaskSubmission[]
+  activities    TaskActivity[]
+  storageAssets StorageAsset[]
+
+  @@index([visibility, ownerId])
+  @@index([status, dueDate])
+  @@index([courseName])
+  @@index([groupId])
+  @@index([projectId])
+  @@index([projectTeamId])
+  @@index([isPublicShared])
+}
+
+enum SubmissionReviewStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  NEEDS_REVISION
+  APPROVED
+}
+
+model TaskSubmission {
+  id            String                 @id @default(cuid())
+  taskId        String
+  submitterId   String
+  submitterName String
+  projectTeamId String?
+  version       Int                    @default(1)
+  status        SubmissionReviewStatus @default(DRAFT)
+  isLate        Boolean                @default(false)
+  entries       Json                   @default("[]")
+  notes         String?
+  feedback      String?
+  reviewerId    String?
+  reviewerName  String?
+  reviewedAt    DateTime?
+  submittedAt   DateTime?
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
+
+  task        Task         @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  projectTeam ProjectTeam? @relation(fields: [projectTeamId], references: [id], onDelete: SetNull)
+
+  @@unique([taskId, submitterId, version])
+  @@index([taskId, projectTeamId, version])
+  @@index([submitterId])
+}
+
+model TaskActivity {
+  id        String   @id @default(cuid())
+  taskId    String
+  actorId   String?
+  actorName String
+  eventType String
+  summary   String
+  details   Json     @default("{}")
+  createdAt DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, createdAt])
+}
+
+model CourseInstructorAssignment {
+  id           String   @id @default(cuid())
+  userId       String
+  courseSlug   String
+  courseName   String
+  assignedById String?
+  createdAt    DateTime @default(now())
+
+  user       User  @relation("CourseInstructorUser", fields: [userId], references: [id], onDelete: Cascade)
+  assignedBy User? @relation("CourseInstructorAssigner", fields: [assignedById], references: [id], onDelete: SetNull)
+
+  @@unique([userId, courseSlug])
+  @@index([courseSlug])
+}
+
+// =============================================================================
+// Projects & Project Teams (Integrated with CohortMember & Task)
+// =============================================================================
+
+enum ProjectStatus {
+  PLANNING
+  ACTIVE
+  IN_REVIEW
+  COMPLETED
+  ARCHIVED
+}
+
+model Project {
+  id             String        @id @default(cuid())
+  slug           String?       @unique
+  title          String
+  description    String?
+  courseName     String?
+  objectives     String?
+  instructions   String?
+  startDate      DateTime?
+  dueDate        DateTime?
+  timezone       String        @default("Africa/Cairo")
+  status         ProjectStatus @default(ACTIVE)
+  teamSize       Int           @default(2)
+  maxTeams       Int?
+  resources      Json          @default("[]")
+  isPublicShared Boolean       @default(false)
+  shareToken     String?       @unique
+  sharedAt       DateTime?
+  createdById    String
+  createdByName  String
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  teams         ProjectTeam[]
+  memberships   ProjectTeamMember[]
+  tasks         Task[]
+  history       ProjectAssignmentHistory[]
+  storageAssets StorageAsset[]
+
+  @@index([status, dueDate])
+  @@index([courseName])
+  @@index([isPublicShared])
+}
+
+model ProjectTeam {
+  id             String   @id @default(cuid())
+  projectId      String
+  name           String
+  code           String?
+  leaderMemberId String?
+  notes          String?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  project Project                    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  leader  CohortMember?              @relation("ProjectTeamLeader", fields: [leaderMemberId], references: [id], onDelete: SetNull)
+  members     ProjectTeamMember[]
+  tasks       Task[]
+  submissions TaskSubmission[]
+  history     ProjectAssignmentHistory[]
+
+  @@unique([projectId, name])
+  @@index([projectId])
+}
+
+model ProjectTeamMember {
+  id        String   @id @default(cuid())
+  projectId String
+  teamId    String
+  memberId  String
+  joinedAt  DateTime @default(now())
+
+  project Project      @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  team    ProjectTeam  @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  member  CohortMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  // Strict DB-level invariant: a student can join at most ONE team per project!
+  @@unique([projectId, memberId])
+  @@unique([teamId, memberId])
+  @@index([teamId])
+  @@index([memberId])
+}
+
+model ProjectAssignmentHistory {
+  id        String   @id @default(cuid())
+  projectId String
+  teamId    String?
+  memberId  String?
+  action    String
+  actorId   String?
+  actorName String
+  details   Json     @default("{}")
+  createdAt DateTime @default(now())
+
+  project Project       @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  team    ProjectTeam?  @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  member  CohortMember? @relation(fields: [memberId], references: [id], onDelete: SetNull)
+
+  @@index([projectId, createdAt])
+}
+
+// =============================================================================
+// Centralized Cloudinary Storage Metadata & Single-Use Upload Intents
+// =============================================================================
+
+enum StorageCategory {
+  PROFILE_AVATAR
+  COURSE_IMAGE
+  TASK_ATTACHMENT
+  PROJECT_ATTACHMENT
+  PROJECT_SUBMISSION
+  LEARNING_MATERIAL
+}
+
+enum StorageDeliveryType {
+  PUBLIC
+  AUTHENTICATED
+}
+
+enum StorageResourceType {
+  IMAGE
+  RAW
+}
+
+enum StorageAssetStatus {
+  PENDING
+  VERIFIED
+  FAILED
+  DELETED
+}
+
+model StorageUploadIntent {
+  id               String              @id @default(cuid())
+  userId           String
+  category         StorageCategory
+  targetId         String?
+  folder           String
+  publicId         String              @unique
+  resourceType     StorageResourceType
+  deliveryType     StorageDeliveryType
+  originalFilename String
+  expectedMime     String
+  maxBytes         Int
+  expiresAt        DateTime
+  consumedAt       DateTime?
+  createdAt        DateTime            @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([expiresAt])
+}
+
+model StorageAsset {
+  id               String              @id @default(cuid())
+  publicId         String              @unique
+  folder           String
+  resourceType     StorageResourceType
+  deliveryType     StorageDeliveryType
+  category         StorageCategory
+  status           StorageAssetStatus  @default(VERIFIED)
+  originalFilename String
+  mimeType         String
+  format           String?
+  sizeBytes        Int
+  width            Int?
+  height           Int?
+  secureUrl        String?
+  uploaderId       String
+  taskId           String?
+  projectId        String?
+  resourceId       String?
+  courseSlug       String?
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
+
+  uploader       User            @relation("StorageAssetUploader", fields: [uploaderId], references: [id], onDelete: Cascade)
+  task           Task?           @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  project        Project?        @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  resource       Resource?       @relation(fields: [resourceId], references: [id], onDelete: Cascade)
+  taskAttachment TaskAttachment?
+
+  @@index([uploaderId])
+  @@index([category, courseSlug])
+  @@index([taskId])
+  @@index([projectId])
+  @@index([resourceId])
+}
+
+model TaskAttachment {
+  id           String         @id @default(cuid())
+  taskId       String
+  assetId      String?        @unique
+  uploaderId   String
+  uploaderName String
+  kind         AttachmentKind @default(EXTERNAL_LINK)
+  title        String
+  filename     String?
+  storageKey   String?
+  mimeType     String?
+  sizeBytes    Int?
+  externalUrl  String?
+  createdAt    DateTime       @default(now())
+
+  task  Task          @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  asset StorageAsset? @relation(fields: [assetId], references: [id], onDelete: SetNull)
+
+  @@index([taskId])
+}
+
+model TaskComment {
+  id         String   @id @default(cuid())
+  taskId     String
+  authorId   String
+  authorName String
+  body       String
+  createdAt  DateTime @default(now())
+
+  task Task @relation(fields: [taskId], references: [id], onDelete: Cascade)
+
+  @@index([taskId, createdAt])
+}
+
+model CourseArtifact {
+  id          String            @id @default(cuid())
+  ownerId     String
+  ownerName   String
+  visibility  ContentVisibility @default(COHORT)
+  courseName  String
+  title       String
+  url         String
+  description String?
+  category    String            @default("LINK")
+  tags        Json              @default("[]")
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  @@index([courseName])
+  @@index([visibility, ownerId])
+}
+
+enum PushDeliveryStatus {
+  QUEUED
+  PROCESSING
+  SENT
+  FAILED
+  EXPIRED
+}
+
+model PushSubscription {
+  id        String   @id @default(cuid())
+  userId    String
+  endpoint  String   @unique
+  p256dh    String
+  auth      String
+  userAgent String?
+  createdAt DateTime @default(now())
+
+  user       User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deliveries PushDeliveryJob[]
+
+  @@index([userId])
+}
+
+model PushDeliveryJob {
+  id             String             @id @default(cuid())
+  notificationId String
+  subscriptionId String
+  userId         String
+  status         PushDeliveryStatus @default(QUEUED)
+  attempts       Int                @default(0)
+  maxAttempts    Int                @default(5)
+  nextAttemptAt  DateTime           @default(now())
+  lastError      String?
+  lastStatusCode Int?
+  sentAt         DateTime?
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
+
+  notification Notification     @relation(fields: [notificationId], references: [id], onDelete: Cascade)
+  subscription PushSubscription @relation(fields: [subscriptionId], references: [id], onDelete: Cascade)
+
+  @@unique([notificationId, subscriptionId])
+  @@index([status, nextAttemptAt])
+  @@index([userId])
+}
