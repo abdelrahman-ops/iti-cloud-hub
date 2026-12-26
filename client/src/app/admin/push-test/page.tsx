@@ -176,7 +176,14 @@ export default function AdminPushTestPage() {
       setDeviceEndpoint(json.endpoint);
       await queryClient.invalidateQueries({ queryKey: ['admin', 'push-test', 'status'] });
     } catch (err) {
-      setEnableError(err instanceof Error ? err.message : 'Failed to subscribe this device.');
+      const msg = err instanceof Error ? err.message : 'Failed to subscribe this device.';
+      if (msg.toLowerCase().includes('push service error')) {
+        setEnableError(
+          'Browser push service rejected registration ("push service error"). If you are using Brave, open brave://settings/privacy, enable "Use Google services for push messaging", relaunch Brave, and try again (or test in Chrome/Edge/Firefox).',
+        );
+      } else {
+        setEnableError(msg);
+      }
     } finally {
       setEnabling(false);
     }

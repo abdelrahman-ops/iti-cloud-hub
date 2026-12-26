@@ -173,7 +173,15 @@ export default function NotificationsPage() {
       await queryClient.invalidateQueries({ queryKey: ['push', 'status'] });
       toast('Push notifications enabled for this device!', 'success');
     } catch (err) {
-      toast(err instanceof Error ? err.message : 'Could not enable push notifications.', 'error');
+      const msg = err instanceof Error ? err.message : 'Could not enable push notifications.';
+      if (msg.toLowerCase().includes('push service error')) {
+        toast(
+          'Browser push service failed. In Brave, enable "Use Google services for push messaging" in brave://settings/privacy and relaunch.',
+          'error',
+        );
+      } else {
+        toast(msg, 'error');
+      }
     } finally {
       setBusy(false);
     }
@@ -222,15 +230,25 @@ export default function NotificationsPage() {
             Notifications
           </h1>
         </div>
-        {user && (notifQuery.data?.unreadCount ?? 0) > 0 && (
-          <button
-            type="button"
-            onClick={() => markAllRead.mutate()}
-            className="h-9 px-3.5 rounded-full bg-elevated text-xs font-semibold inline-flex items-center gap-1.5"
-          >
-            <CheckCheck className="h-4 w-4 text-primary" /> Mark all read
-          </button>
-        )}
+        <div className="flex items-center gap-2">
+          {user?.role === 'ADMIN' && (
+            <a
+              href="/admin/push-test"
+              className="h-9 px-3.5 rounded-full border border-border bg-surface hover:bg-elevated text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              Push Test Tool
+            </a>
+          )}
+          {user && (notifQuery.data?.unreadCount ?? 0) > 0 && (
+            <button
+              type="button"
+              onClick={() => markAllRead.mutate()}
+              className="h-9 px-3.5 rounded-full bg-elevated text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <CheckCheck className="h-4 w-4 text-primary" /> Mark all read
+            </button>
+          )}
+        </div>
       </header>
 
       {/* Push Notifications Onboarding Card */}
