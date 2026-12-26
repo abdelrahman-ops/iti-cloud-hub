@@ -39,6 +39,7 @@ const SIDEBAR_MAIN = [
   { href: '/projects', label: 'Projects & Teams', icon: FolderKanban },
   { href: '/tasks', label: 'My Tasks', icon: ListTodo },
   { href: '/rotation', label: 'Daily Grind', icon: PlayCircle },
+  { href: '/arena', label: 'Problem Arena', icon: Code2 },
   { href: '/courses', label: 'Courses', icon: BookOpen },
   { href: '/problems', label: 'Problems', icon: Code2 },
   { href: '/resources', label: 'ITI Drive', icon: FolderOpen },

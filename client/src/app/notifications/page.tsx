@@ -46,6 +46,31 @@ export default function NotificationsPage() {
   const [isSecureContextOk, setIsSecureContextOk] = useState<boolean>(true);
   const [pushSupported, setPushSupported] = useState<boolean>(true);
   const [busy, setBusy] = useState<boolean>(false);
+  const [testPushResult, setTestPushResult] = useState<string | null>(null);
+  const isAdminOrSupervisor = user && (user.role === 'ADMIN' || user.role === 'SUPERVISOR');
+
+  async function sendTestPush() {
+    setBusy(true);
+    setTestPushResult(null);
+    try {
+      const res = await apiFetch<{
+        subscribedDevices: number;
+        jobsQueued: number;
+        delivery: { sent: number; failed: number; expired: number; retried: number };
+      }>('/push/test', { method: 'POST' });
+      const msg = `Sent: ${res.delivery.sent} · Retried: ${res.delivery.retried} · Failed: ${res.delivery.failed} · Expired cleaned: ${res.delivery.expired}`;
+      setTestPushResult(msg);
+      toast(res.delivery.sent > 0 ? 'Test push delivered!' : 'Test push queued/attempted — see status.', res.delivery.sent > 0 ? 'success' : 'info');
+      await queryClient.invalidateQueries({ queryKey: ['notifications'] });
+      await queryClient.invalidateQueries({ queryKey: ['push', 'status'] });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Test push failed.';
+      setTestPushResult(`Delivery failed: ${msg}`);
+      toast(msg, 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -238,7 +263,17 @@ export default function NotificationsPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {isAdminOrSupervisor && isSubscribedLocally && pushQuery.data?.vapidConfigured && (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={sendTestPush}
+                className="h-10 px-4 rounded-full border border-primary/40 bg-surface hover:bg-elevated text-primary text-xs font-semibold disabled:opacity-50"
+              >
+                Send Test Push
+              </button>
+            )}
             {isSubscribedLocally ? (
               <button
                 type="button"
@@ -273,9 +308,14 @@ export default function NotificationsPage() {
             </span>
           </div>
         )}
-        {!pushSupported && (
+            {!pushSupported && (
           <div className="rounded-xl border border-border bg-surface px-3 py-2 text-xs text-muted">
             Your browser does not support Web Push. On iOS Safari, add CloudHub to your Home Screen first. In-app notifications will still work normally.
+          </div>
+        )}
+        {testPushResult && (
+          <div className="rounded-xl border border-border bg-surface px-3 py-2 text-xs font-medium text-foreground">
+            Test Push Result: {testPushResult}
           </div>
         )}
       </section>
