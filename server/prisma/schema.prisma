@@ -63,6 +63,8 @@ model User {
   syncRunsTriggered     SyncRun[]            @relation("SyncRunTrigger")
   courseInstructorships CourseInstructorAssignment[] @relation("CourseInstructorUser")
   courseInstructorsAssigned CourseInstructorAssignment[] @relation("CourseInstructorAssigner")
+  arenaSubmissions      ArenaSubmission[]
+  pointsLedger          PointsLedger[]
 
   @@index([role])
   @@index([createdAt])
@@ -314,32 +316,53 @@ model ProblemSet {
   @@index([isArchived])
 }
 
+enum ProblemLifecycleStatus {
+  AVAILABLE
+  ASSIGNED
+  SOLUTION_SUBMITTED
+  VIDEO_SUBMITTED
+  UNDER_REVIEW
+  ACCEPTED
+  REJECTED
+  NEEDS_CHANGES
+  OVERDUE
+  CANCELLED
+}
+
 model Problem {
-  id              String            @id @default(cuid())
-  problemSetId    String
-  externalKey     String            @unique
-  sourceRowNumber Int?
-  sourceSheetName String?
-  problemNumber   String?
-  title           String
-  statement       String?
-  description     String?
-  topic           String?
-  difficulty      ProblemDifficulty @default(UNKNOWN)
-  assignedAt      DateTime?
-  deadlineAt      DateTime?
-  references      Json              @default("[]")
-  externalUrl     String?
-  extraColumns    Json              @default("{}")
-  isArchived      Boolean           @default(false)
-  lastSyncedAt    DateTime?
-  createdAt       DateTime          @default(now())
-  updatedAt       DateTime          @updatedAt
+  id                  String                 @id @default(cuid())
+  problemSetId        String
+  externalKey         String                 @unique
+  sourceSpreadsheetId String?
+  sourceTabId         String?
+  sourceTabTitle      String?
+  weekLabel           String?
+  sourceRowNumber     Int?
+  sourceSheetName     String?
+  problemNumber       String?
+  title               String
+  statement           String?
+  description         String?
+  topic               String?
+  tags                Json                   @default("[]")
+  difficulty          ProblemDifficulty      @default(UNKNOWN)
+  lifecycleStatus     ProblemLifecycleStatus @default(AVAILABLE)
+  assignedAt          DateTime?
+  deadlineAt          DateTime?
+  references          Json                   @default("[]")
+  externalUrl         String?
+  extraColumns        Json                   @default("{}")
+  isArchived          Boolean                @default(false)
+  lastSyncedAt        DateTime?
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
 
   problemSet        ProblemSet           @relation(fields: [problemSetId], references: [id], onDelete: Cascade)
   progressRecords   ProblemProgress[]
   helpRequests      ProblemHelpRequest[]
   personalReminders PersonalReminder[]
+  arenaSubmissions  ArenaSubmission[]
+  pointsLedger      PointsLedger[]
 
   @@index([problemSetId])
   @@index([topic])
@@ -836,6 +859,7 @@ model AssignmentSlot {
   member           CohortMember      @relation(fields: [memberId], references: [id], onDelete: Cascade)
   solves           CohortSolve[]
   videoSubmissions VideoSubmission[]
+  arenaSubmissions ArenaSubmission[]
 
   @@unique([assignmentId, memberId])
   @@unique([assignmentId, slotIndex])
@@ -1398,4 +1422,90 @@ model PushDeliveryJob {
   @@unique([notificationId, subscriptionId])
   @@index([status, nextAttemptAt])
   @@index([userId])
+}
+
+// =============================================================================
+// Problem Arena: Structured Submissions, Reviews & Auditable Points Ledger
+// =============================================================================
+
+enum ArenaReviewStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  NEEDS_CHANGES
+  ACCEPTED
+  REJECTED
+}
+
+enum PointsCategory {
+  ACCEPTED_SOLUTION
+  ACCEPTED_VIDEO
+  HELPFUL_REVIEW
+  IMPROVEMENT
+  MANUAL_ADJUSTMENT
+  REVERSAL
+}
+
+model ArenaSubmission {
+  id                String            @id @default(cuid())
+  problemId         String
+  slotId            String?
+  userId            String
+  memberId          String?
+  version           Int               @default(1)
+  solutionUrl       String?
+  attachmentAssetId String?
+  language          String?
+  timeComplexity    String?
+  spaceComplexity   String?
+  approachSummary   String?
+  edgeCases         String?
+  videoUrl          String?
+  reviewStatus      ArenaReviewStatus @default(SUBMITTED)
+  reviewerId        String?
+  reviewerName      String?
+  reviewFeedback    String?
+  reviewedAt        DateTime?
+  submittedAt       DateTime?         @default(now())
+  createdAt         DateTime          @default(now())
+  updatedAt         DateTime          @updatedAt
+
+  problem Problem         @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  slot    AssignmentSlot? @relation(fields: [slotId], references: [id], onDelete: SetNull)
+  user    User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([problemId, userId, version])
+  @@index([problemId, reviewStatus])
+  @@index([userId, createdAt])
+}
+
+model ArenaScoringConfig {
+  id                     String   @id @default("default")
+  acceptedSolutionPoints Int      @default(100)
+  acceptedVideoPoints    Int      @default(50)
+  helpfulReviewPoints    Int      @default(15)
+  improvementPoints      Int      @default(10)
+  updatedById            String?
+  updatedAt              DateTime @updatedAt
+}
+
+model PointsLedger {
+  id            String         @id @default(cuid())
+  userId        String
+  memberId      String?
+  problemId     String?
+  submissionId  String?
+  category      PointsCategory
+  points        Int
+  reason        String
+  awardedById   String?
+  awardedByName String?
+  dedupeKey     String?        @unique
+  createdAt     DateTime       @default(now())
+
+  user    User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problem Problem? @relation(fields: [problemId], references: [id], onDelete: SetNull)
+
+  @@index([userId, createdAt])
+  @@index([category, createdAt])
 }
