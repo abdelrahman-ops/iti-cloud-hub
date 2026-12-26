@@ -253,7 +253,8 @@ export class SyncService {
         }
 
         return version;
-      });
+      },
+      { maxWait: 15_000, timeout: 120_000 });
 
       if (parsed.rowErrors.length > 0) {
         await this.prisma.syncError.createMany({
@@ -583,7 +584,8 @@ export class SyncService {
             archived += 1;
           }
         }
-      });
+      },
+      { maxWait: 15_000, timeout: 120_000 });
 
       if (parsed.rowErrors.length > 0) {
         await this.prisma.syncError.createMany({
@@ -731,7 +733,8 @@ export class SyncService {
             missing += 1;
           }
         }
-      });
+      },
+      { maxWait: 15_000, timeout: 120_000 });
 
       await this.prisma.syncRun.update({
         where: { id: syncRun.id },
@@ -932,28 +935,42 @@ export class SyncService {
           });
 
           // Upsert per-student CohortSolve matrix from TRUE/FALSE columns WITHOUT overwriting user-marked completions!
+          const existingSolves = await tx.cohortSolve.findMany({
+            where: { slotId: slot.id },
+          });
+          const solveByMember = new Map(existingSolves.map((s) => [s.memberId, s]));
+          const solvesToCreate: Array<{
+            slotId: string;
+            memberId: string;
+            solved: boolean;
+            verificationStatus: 'SHEET_SYNCED';
+          }> = [];
+
           for (const [studentName, solved] of Object.entries(entry.solves)) {
             const sMemberId = memberByName.get(studentName);
             if (!sMemberId) continue;
-            const existingSolve = await tx.cohortSolve.findUnique({
-              where: { slotId_memberId: { slotId: slot.id, memberId: sMemberId } },
-            });
+            const existingSolve = solveByMember.get(sMemberId);
             if (!existingSolve) {
-              await tx.cohortSolve.create({
-                data: {
-                  slotId: slot.id,
-                  memberId: sMemberId,
-                  solved,
-                  verificationStatus: 'SHEET_SYNCED',
-                },
+              solvesToCreate.push({
+                slotId: slot.id,
+                memberId: sMemberId,
+                solved,
+                verificationStatus: 'SHEET_SYNCED',
               });
-            } else if (!existingSolve.markedByUserId) {
+            } else if (!existingSolve.markedByUserId && solved && !existingSolve.solved) {
               // Only update from sheet if student hasn't manually recorded completion/evidence in CloudHub
               await tx.cohortSolve.update({
                 where: { id: existingSolve.id },
-                data: { solved: existingSolve.solved || solved },
+                data: { solved: true },
               });
             }
+          }
+
+          if (solvesToCreate.length > 0) {
+            await tx.cohortSolve.createMany({
+              data: solvesToCreate,
+              skipDuplicates: true,
+            });
           }
 
           // Upsert video record if the sheet has a real URL or title hint
@@ -991,7 +1008,8 @@ export class SyncService {
           }
         }
       }
-    });
+    },
+    { maxWait: 15_000, timeout: 120_000 });
 
     await this.prisma.syncRun.update({
       where: { id: params.syncRunId },
