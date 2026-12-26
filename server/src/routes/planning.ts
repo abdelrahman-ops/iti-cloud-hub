@@ -8,7 +8,8 @@ import {
 } from '@cloudhub/validation';
 import { slugifyCourse } from '@cloudhub/shared';
 import { getEnv, getVapidStatus } from '../config/index.js';
-import { requireAuth } from '../lib/auth.js';
+import { requireAuth, requireRole } from '../lib/auth.js';
+import { NotificationService } from '../lib/notifications.js';
 
 export async function registerPlanningRoutes(app: FastifyInstance, prisma: PrismaClient) {
   // ===========================================================================
@@ -337,4 +338,51 @@ export async function registerPlanningRoutes(app: FastifyInstance, prisma: Prism
 
   app.delete('/push/subscribe', handleUnsubscribe);
   app.delete('/push/unsubscribe', handleUnsubscribe);
+
+  // Admin-only real test push delivery (reports actual send/fail/expired counts)
+  app.post('/push/test', async (request, reply) => {
+    if (!requireRole(request, reply, ['ADMIN', 'SUPERVISOR'])) return;
+    const vapid = getVapidStatus(getEnv());
+    if (!vapid.configured) {
+      return reply.status(400).send({
+        ok: false,
+        error: {
+          code: 'VAPID_NOT_CONFIGURED',
+          message: vapid.reason || 'VAPID keys are not configured on the server.',
+        },
+      });
+    }
+
+    const subCount = await prisma.pushSubscription.count({
+      where: { userId: request.user!.id },
+    });
+    if (subCount === 0) {
+      return reply.status(400).send({
+        ok: false,
+        error: {
+          code: 'NO_SUBSCRIPTIONS',
+          message: 'No push subscription registered for your account on this browser yet.',
+        },
+      });
+    }
+
+    const notifications = new NotificationService(prisma);
+    const dispatchResult = await notifications.dispatch({
+      userIds: [request.user!.id],
+      type: 'ANNOUNCEMENT',
+      title: 'CloudHub Test Push',
+      body: `Push delivery verified for ${request.user!.nickname} at ${new Date().toLocaleTimeString('en-US', { timeZone: 'Africa/Cairo' })}.`,
+      link: '/notifications',
+    });
+
+    const delivery = await notifications.processPendingDeliveries({ limit: 25 });
+    return {
+      ok: true,
+      data: {
+        subscribedDevices: subCount,
+        ...dispatchResult,
+        delivery,
+      },
+    };
+  });
 }

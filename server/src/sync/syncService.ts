@@ -4,7 +4,7 @@ import { NotificationService } from '../lib/notifications.js';
 import type { ProblemColumnMapping, ScheduleColumnMapping } from '@cloudhub/shared';
 import { classifyDriveFile } from './driveClient.js';
 import { createGoogleAuthClient } from './googleAuth.js';
-import { LiveGoogleSheetsReader, PublicCsvSheetsReader } from './sheetsClient.js';
+import { isWeeklyTabTitle, LiveGoogleSheetsReader, PublicCsvSheetsReader } from './sheetsClient.js';
 import { parseProblemRows } from './problemParser.js';
 import { isItiRotationSheet, parseRotationSheet } from './rotationSheetParser.js';
 import { computeScheduleChecksum, diffScheduleEvents } from './scheduleDiff.js';
@@ -338,6 +338,7 @@ export class SyncService {
     triggeredByUserId?: string;
     reconciliationMode?: 'DAILY' | 'WEEKLY_SATURDAY' | 'MANUAL';
     notifyUsers?: boolean;
+    dryRun?: boolean;
   }): Promise<SyncRunOutcome> {
     const integration = await this.prisma.externalIntegration.findUnique({
       where: { key: params.integrationKey },
@@ -369,6 +370,7 @@ export class SyncService {
       triggeredByUserId?: string;
       reconciliationMode?: 'DAILY' | 'WEEKLY_SATURDAY' | 'MANUAL';
       notifyUsers?: boolean;
+      dryRun?: boolean;
     },
   ): Promise<SyncRunOutcome> {
 
@@ -387,82 +389,151 @@ export class SyncService {
     });
 
     try {
-      // Support comma-separated GIDs (e.g. "2024562710,1575318058" for Week 1 & Week 2)
-      const tabRefs = (integration.sheetName ?? '')
+      // 1. Dynamically discover weekly tabs via Sheets API / HTML metadata + merge configured GIDs
+      const configuredRefs = (integration.sheetName ?? '')
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean);
 
-      if (tabRefs.length === 0) {
-        tabRefs.push('');
+      const discoveredTabs = params.reader.listTabs
+        ? await params.reader.listTabs(integration.sourceId).catch(() => [])
+        : [];
+      const weeklyDiscovered = discoveredTabs.filter((t) => isWeeklyTabTitle(t.title));
+
+      const tabTargets: Array<{ ref: string; label: string; tabId?: string; tabTitle?: string }> = [];
+      const seenRefs = new Set<string>();
+
+      for (const t of weeklyDiscovered) {
+        if (!seenRefs.has(t.sheetId)) {
+          seenRefs.add(t.sheetId);
+          tabTargets.push({ ref: t.sheetId, label: t.title, tabId: t.sheetId, tabTitle: t.title });
+        }
+      }
+      for (let i = 0; i < configuredRefs.length; i += 1) {
+        const ref = configuredRefs[i];
+        if (!seenRefs.has(ref)) {
+          seenRefs.add(ref);
+          const matched = discoveredTabs.find((d) => d.sheetId === ref || d.title === ref);
+          tabTargets.push({
+            ref,
+            label: matched?.title ?? `Week ${tabTargets.length + 1}`,
+            tabId: matched?.sheetId ?? ref,
+            tabTitle: matched?.title ?? `Week ${tabTargets.length + 1}`,
+          });
+        }
+      }
+      if (tabTargets.length === 0) {
+        tabTargets.push({ ref: '', label: 'Week 1' });
       }
 
-      if (tabRefs.length > 1) {
-        let totalProcessed = 0;
-        let totalAdded = 0;
-        let totalUpdated = 0;
-        const tabSummaries: string[] = [];
-
-        for (let tIdx = 0; tIdx < tabRefs.length; tIdx += 1) {
-          const tabRef = tabRefs[tIdx];
-          const tabResult = await params.reader.readSheet(integration.sourceId, tabRef);
-          if (isItiRotationSheet(tabResult.values)) {
-            const sub = await this.syncItiRotationSheetData({
-              syncRunId: syncRun.id,
-              integration: { ...integration, sheetName: tabRef },
-              sheetResult: tabResult,
-              tabLabel: `Week ${tIdx + 1}`,
-            });
-            totalProcessed += sub.itemsProcessed;
-            totalAdded += sub.itemsAdded;
-            totalUpdated += sub.itemsUpdated;
-            tabSummaries.push(`Week ${tIdx + 1}: ${sub.itemsProcessed}`);
-          }
+      if (params.dryRun) {
+        let previewEntries = 0;
+        const previewTabs: Array<{ label: string; ref: string; rows: number }> = [];
+        for (const target of tabTargets) {
+          const tabResult = await params.reader.readSheet(integration.sourceId, target.ref);
+          previewEntries += tabResult.values.length;
+          previewTabs.push({ label: target.label, ref: target.ref, rows: tabResult.values.length });
         }
-
-        const mode = params.reconciliationMode ?? (params.trigger === 'MANUAL' ? 'MANUAL' : 'DAILY');
-        const msg = `Synced ${tabRefs.length} tabs (${tabSummaries.join(', ')}) — ${totalProcessed} total problem entries (${mode}).`;
         await this.prisma.syncRun.update({
           where: { id: syncRun.id },
           data: {
             status: 'SUCCESS',
             finishedAt: new Date(),
-            itemsProcessed: totalProcessed,
-            itemsAdded: totalAdded,
-            itemsUpdated: totalUpdated,
-            summary: { tabs: tabSummaries, totalProcessed, reconciliationMode: mode },
+            itemsProcessed: previewEntries,
+            summary: { dryRun: true, discoveredTabs: previewTabs },
           },
         });
         await this.prisma.externalIntegration.update({
           where: { id: integration.id },
-          data: { lastStatus: 'SUCCESS', lastSuccessAt: new Date(), lastError: null },
+          data: { lastStatus: 'SUCCESS', lastError: null },
         });
-        if (params.notifyUsers !== false && totalAdded > 0) {
-          const notifications = new NotificationService(this.prisma);
-          await notifications.dispatchToCohort({
-            type: 'DAILY_GRIND',
-            title: 'Problem-solving schedule updated',
-            body: `${totalAdded} new problem assignment(s) imported from the ITI spreadsheet.`,
-            link: '/rotation',
-            dedupeKeyPrefix: `problems_sync:${syncRun.id}`,
-          });
-        }
         return {
           syncRunId: syncRun.id,
           integrationKey: integration.key,
           status: 'SUCCESS',
-          changed: totalAdded > 0 || totalUpdated > 0,
-          itemsProcessed: totalProcessed,
-          itemsAdded: totalAdded,
-          itemsUpdated: totalUpdated,
+          changed: false,
+          itemsProcessed: previewEntries,
+          itemsAdded: 0,
+          itemsUpdated: 0,
           itemsRemoved: 0,
-          message: msg,
+          message: `Dry run complete: discovered ${previewTabs.length} tab(s) (${previewTabs.map((t) => t.label).join(', ')}).`,
         };
+      }
+
+      if (tabTargets.length > 1 || (tabTargets.length === 1 && tabTargets[0].tabId)) {
+        let totalProcessed = 0;
+        let totalAdded = 0;
+        let totalUpdated = 0;
+        const tabSummaries: string[] = [];
+
+        for (let tIdx = 0; tIdx < tabTargets.length; tIdx += 1) {
+          const target = tabTargets[tIdx];
+          const tabResult = await params.reader.readSheet(integration.sourceId, target.ref);
+          if (isItiRotationSheet(tabResult.values)) {
+            const sub = await this.syncItiRotationSheetData({
+              syncRunId: syncRun.id,
+              integration: { ...integration, sheetName: target.ref },
+              sheetResult: tabResult,
+              tabLabel: target.label,
+              tabId: target.tabId,
+            });
+            totalProcessed += sub.itemsProcessed;
+            totalAdded += sub.itemsAdded;
+            totalUpdated += sub.itemsUpdated;
+            tabSummaries.push(`${target.label}: ${sub.itemsProcessed}`);
+          }
+        }
+
+        if (tabSummaries.length > 0) {
+          const mode = params.reconciliationMode ?? (params.trigger === 'MANUAL' ? 'MANUAL' : 'DAILY');
+          const msg = `Synced ${tabSummaries.length} tab(s) (${tabSummaries.join(', ')}) — ${totalProcessed} total problem entries (${mode}).`;
+          await this.prisma.syncRun.update({
+            where: { id: syncRun.id },
+            data: {
+              status: 'SUCCESS',
+              finishedAt: new Date(),
+              itemsProcessed: totalProcessed,
+              itemsAdded: totalAdded,
+              itemsUpdated: totalUpdated,
+              summary: {
+                tabs: tabSummaries,
+                discoveredTabs: tabTargets.map((t) => ({ ref: t.ref, label: t.label })),
+                totalProcessed,
+                reconciliationMode: mode,
+              },
+            },
+          });
+          await this.prisma.externalIntegration.update({
+            where: { id: integration.id },
+            data: { lastStatus: 'SUCCESS', lastSuccessAt: new Date(), lastError: null },
+          });
+          if (params.notifyUsers !== false && totalAdded > 0) {
+            const notifications = new NotificationService(this.prisma);
+            await notifications.dispatchToCohort({
+              type: 'DAILY_GRIND',
+              title: 'Problem-solving schedule updated',
+              body: `${totalAdded} new problem assignment(s) imported from the ITI spreadsheet.`,
+              link: '/rotation',
+              dedupeKeyPrefix: `problems_sync:${syncRun.id}`,
+            });
+          }
+          return {
+            syncRunId: syncRun.id,
+            integrationKey: integration.key,
+            status: 'SUCCESS',
+            changed: totalAdded > 0 || totalUpdated > 0,
+            itemsProcessed: totalProcessed,
+            itemsAdded: totalAdded,
+            itemsUpdated: totalUpdated,
+            itemsRemoved: 0,
+            message: msg,
+          };
+        }
       }
 
       const sheetResult = await params.reader.readSheet(
         integration.sourceId,
-        tabRefs[0] || null,
+        tabTargets[0]?.ref || null,
       );
 
       // Auto-detect real ITI Problem-Solving Rotation sheet (gid=2024562710 / 1575318058)
@@ -779,6 +850,7 @@ export class SyncService {
     integration: { id: string; key: string; sourceId: string; sheetName: string | null };
     sheetResult: { spreadsheetId: string; sheetName: string; values: string[][] };
     tabLabel?: string;
+    tabId?: string;
   }): Promise<SyncRunOutcome> {
     const parsed = parseRotationSheet(params.sheetResult.values, params.sheetResult.spreadsheetId);
     const sheetUrl = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(params.sheetResult.spreadsheetId)}/edit`;
@@ -894,6 +966,10 @@ export class SyncService {
               data: {
                 title: entry.problemTitle,
                 externalUrl: entry.problemUrl,
+                sourceSpreadsheetId: params.sheetResult.spreadsheetId,
+                sourceTabId: params.tabId ?? params.integration.sheetName ?? null,
+                sourceTabTitle: params.tabLabel ?? params.sheetResult.sheetName,
+                weekLabel: params.tabLabel ?? null,
                 sourceRowNumber: entry.sourceRowNumber,
                 sourceSheetName: params.tabLabel ?? params.sheetResult.sheetName,
                 topic: params.tabLabel ?? 'Daily Rotation',

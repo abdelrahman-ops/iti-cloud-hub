@@ -29,6 +29,8 @@ import { registerTaskRoutes } from './routes/tasks.js';
 import { registerProjectRoutes } from './routes/projects.js';
 import { registerStorageRoutes } from './routes/storage.js';
 import { registerPublicShareRoutes } from './routes/publicShare.js';
+import { registerArenaRoutes } from './routes/arena.js';
+import { registerCronRoutes } from './routes/cron.js';
 
 export async function buildApp(options: { prisma: PrismaClient; env: AppEnv }) {
   const { prisma, env } = options;
@@ -141,6 +143,8 @@ export async function buildApp(options: { prisma: PrismaClient; env: AppEnv }) {
       await registerProjectRoutes(v1, prisma);
       await registerStorageRoutes(v1, prisma, env);
       await registerPublicShareRoutes(v1, prisma);
+      await registerArenaRoutes(v1, prisma);
+      await registerCronRoutes(v1, prisma, env);
     },
     { prefix: '/api/v1' },
   );

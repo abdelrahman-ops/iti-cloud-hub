@@ -29,6 +29,12 @@ export class SyncConflictError extends Error {
   }
 }
 
+export interface SheetTabInfo {
+  sheetId: string;
+  title: string;
+  index: number;
+}
+
 export interface SheetReadResult {
   spreadsheetId: string;
   sheetName: string;
@@ -52,6 +58,7 @@ export interface DriveFileRecord {
 
 export interface GoogleSheetsReader {
   readSheet(spreadsheetId: string, sheetName?: string | null): Promise<SheetReadResult>;
+  listTabs?(spreadsheetId: string): Promise<SheetTabInfo[]>;
 }
 
 export interface GoogleDriveReader {

@@ -88,6 +88,12 @@ export const envSchema = z.object({
   VAPID_PRIVATE_KEY: z.string().optional().default(''),
   VAPID_SUBJECT: z.string().optional().default(''),
 
+  // Environment separation & Cron
+  APP_ENV: z.enum(['local', 'preview', 'production']).optional().default('local'),
+  DIRECT_URL: z.string().optional().default(''),
+  CRON_SECRET: z.string().optional().default(''),
+  PRODUCTION_DB_HOST: z.string().optional().default(''),
+
   // Cloudinary Centralized Media & Document Storage
   CLOUDINARY_CLOUD_NAME: z.string().optional().default(''),
   CLOUDINARY_API_KEY: z.string().optional().default(''),
@@ -95,6 +101,26 @@ export const envSchema = z.object({
 });
 
 export type AppEnv = z.infer<typeof envSchema>;
+
+export function validateEnvironmentSafety(env: AppEnv): { ok: boolean; errors: string[] } {
+  const errors: string[] = [];
+  if (env.APP_ENV === 'production' || env.NODE_ENV === 'production') {
+    if (env.SESSION_SECRET.includes('change-me') || env.SESSION_SECRET.length < 32) {
+      errors.push('SESSION_SECRET must be a strong 32+ character secret in production.');
+    }
+  }
+  if (env.APP_ENV === 'preview' && env.PRODUCTION_DB_HOST) {
+    try {
+      const dbHost = new URL(env.DATABASE_URL).hostname;
+      if (dbHost === env.PRODUCTION_DB_HOST) {
+        errors.push('Preview environment DATABASE_URL must not point to PRODUCTION_DB_HOST.');
+      }
+    } catch {
+      errors.push('DATABASE_URL is not a valid PostgreSQL URL.');
+    }
+  }
+  return { ok: errors.length === 0, errors };
+}
 
 let cachedEnv: AppEnv | null = null;
 

@@ -1,7 +1,11 @@
 import { google } from 'googleapis';
 import { parseCsv } from './csvParser.js';
 import type { GoogleAuthClient } from './googleAuth.js';
-import type { GoogleSheetsReader, SheetReadResult } from './types.js';
+import type { GoogleSheetsReader, SheetReadResult, SheetTabInfo } from './types.js';
+
+export function isWeeklyTabTitle(title: string): boolean {
+  return /^(week|wk|w)\s*[-_#]?\s*\d+/i.test(title.trim());
+}
 
 async function withRetry<T>(fn: () => Promise<T>, maxRetries = 3): Promise<T> {
   let attempt = 0;
@@ -33,6 +37,21 @@ export class LiveGoogleSheetsReader implements GoogleSheetsReader {
 
   constructor(authOrKey: GoogleAuthClient | string) {
     this.authOrKey = authOrKey;
+  }
+
+  async listTabs(spreadsheetId: string): Promise<SheetTabInfo[]> {
+    const sheets = google.sheets({ version: 'v4', auth: this.authOrKey });
+    const meta = await withRetry(() =>
+      sheets.spreadsheets.get({
+        spreadsheetId,
+        fields: 'sheets.properties(sheetId,title,index)',
+      }),
+    );
+    return (meta.data.sheets ?? []).map((s, idx) => ({
+      sheetId: String(s.properties?.sheetId ?? ''),
+      title: s.properties?.title ?? `Sheet${idx + 1}`,
+      index: s.properties?.index ?? idx,
+    }));
   }
 
   async readSheet(spreadsheetId: string, sheetName?: string | null): Promise<SheetReadResult> {
@@ -84,6 +103,36 @@ export class LiveGoogleSheetsReader implements GoogleSheetsReader {
  * Used when no service account/OAuth/API key is configured. Never writes to Google Sheets.
  */
 export class PublicCsvSheetsReader implements GoogleSheetsReader {
+  async listTabs(spreadsheetId: string): Promise<SheetTabInfo[]> {
+    const url = `https://docs.google.com/spreadsheets/d/${encodeURIComponent(spreadsheetId)}/htmlview`;
+    try {
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'CloudHub-Sync/1.0' },
+        signal: AbortSignal.timeout(20_000),
+      });
+      if (!res.ok) return [];
+      const html = await res.text();
+      const tabs: SheetTabInfo[] = [];
+      const seen = new Set<string>();
+      const regex = /items\.push\(\{name:\s*"([^"]+)"[^}]*?gid:\s*"(\d+)"/g;
+      let match: RegExpExecArray | null;
+      let idx = 0;
+      while ((match = regex.exec(html)) !== null) {
+        const title = match[1].replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) =>
+          String.fromCharCode(Number.parseInt(hex, 16)),
+        );
+        const sheetId = match[2];
+        if (!seen.has(sheetId)) {
+          seen.add(sheetId);
+          tabs.push({ sheetId, title, index: idx++ });
+        }
+      }
+      return tabs;
+    } catch {
+      return [];
+    }
+  }
+
   async readSheet(spreadsheetId: string, gidOrTab?: string | null): Promise<SheetReadResult> {
     const gid = gidOrTab && /^\d+$/.test(gidOrTab.trim()) ? gidOrTab.trim() : '';
     const url = gid
