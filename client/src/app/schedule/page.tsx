@@ -123,7 +123,9 @@ function toIsoDate(d: Date): string {
 function getWeekStart(date: Date): Date {
   const copy = new Date(date);
   copy.setHours(0, 0, 0, 0);
-  copy.setDate(copy.getDate() - copy.getDay()); // Sunday start (ITI week)
+  // Saturday start (Sat -> Fri)
+  const diffFromSat = (copy.getDay() + 1) % 7;
+  copy.setDate(copy.getDate() - diffFromSat);
   return copy;
 }
 
@@ -334,7 +336,7 @@ export default function SchedulePage() {
   const monthDays = useMemo(() => {
     const y = cursorDate.getFullYear();
     const m = cursorDate.getMonth();
-    const first = new Date(y, m, 1).getDay();
+    const first = (new Date(y, m, 1).getDay() + 1) % 7;
     const count = new Date(y, m + 1, 0).getDate();
     const arr: Array<Date | null> = [];
     for (let i = 0; i < first; i += 1) arr.push(null);
@@ -679,18 +681,38 @@ export default function SchedulePage() {
             })}
           </div>
 
-          {/* Mobile selected-day vertical timeline */}
-          <div className="md:hidden space-y-2.5">
-            <div className="text-xs font-semibold text-muted px-1">
-              {cursorDate.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}
-            </div>
-            {filteredEvents.filter((e) => e.date === selectedIso).length === 0 ? (
-              <div className="comfy-card p-6 text-center text-xs text-muted">
-                Free day! No classes or events scheduled.
-              </div>
-            ) : (
-              filteredEvents.filter((e) => e.date === selectedIso).map((ev) => renderEventCard(ev))
-            )}
+          {/* Mobile Full-Week Stacked View (Sat -> Fri) */}
+          <div className="md:hidden space-y-3">
+            {weekDays.map((d) => {
+              const iso = toIsoDate(d);
+              const dayEvents = filteredEvents.filter((e) => e.date === iso);
+              const isToday = iso === todayIso;
+              const isSelected = iso === selectedIso;
+              return (
+                <div
+                  key={iso}
+                  className={`comfy-card p-3 space-y-2 ${
+                    isToday ? 'ring-2 ring-primary/40' : isSelected ? 'border-primary/40' : ''
+                  }`}
+                >
+                  <div className="flex items-center justify-between border-b border-border pb-1.5">
+                    <span className="text-xs font-bold">
+                      {d.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' })}
+                    </span>
+                    <span className="text-[11px] font-semibold text-muted">
+                      {dayEvents.length} {dayEvents.length === 1 ? 'session' : 'sessions'}
+                    </span>
+                  </div>
+                  {dayEvents.length === 0 ? (
+                    <p className="text-xs text-muted py-1">Free day</p>
+                  ) : (
+                    <div className="space-y-1.5">
+                      {dayEvents.map((ev) => renderEventCard(ev))}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
 
           {/* Desktop 7-day Week Columns */}
@@ -743,7 +765,7 @@ export default function SchedulePage() {
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
           <div className="lg:col-span-8 comfy-card p-3 sm:p-4">
             <div className="grid grid-cols-7 text-center text-[11px] font-semibold text-muted pb-2">
-              {['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => (
+              {['Sat', 'Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri'].map((d) => (
                 <div key={d}>{d}</div>
               ))}
             </div>
