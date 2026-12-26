@@ -1014,7 +1014,10 @@ export async function registerTaskRoutes(app: FastifyInstance, prisma: PrismaCli
     }
     const group = await prisma.taskGroup.create({
       data: {
-        ...parsed.data,
+        name: parsed.data.name,
+        description: parsed.data.description ?? null,
+        courseName: parsed.data.courseName ?? null,
+        memberIds: parsed.data.memberIds,
         ownerId: request.user!.id,
         ownerName: request.user!.nickname,
       },
