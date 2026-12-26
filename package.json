@@ -1,0 +1,33 @@
+{
+  "name": "cloudhub",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CloudHub — Centralized mobile-first platform for the ITI Cloud Platform Development track",
+  "packageManager": "pnpm@11.6.0",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm -r --parallel dev",
+    "dev:server": "pnpm --filter @cloudhub/server dev",
+    "dev:worker": "pnpm --filter @cloudhub/server dev:worker",
+    "dev:client": "pnpm --filter @cloudhub/client dev",
+    "build": "pnpm --filter @cloudhub/shared build && pnpm --filter @cloudhub/validation build && pnpm --filter @cloudhub/server build && pnpm --filter @cloudhub/client build",
+    "typecheck": "pnpm -r typecheck",
+    "lint": "pnpm -r lint",
+    "test": "pnpm test:unit && pnpm test:integration",
+    "test:unit": "vitest run server/tests/unit",
+    "test:integration": "vitest run server/tests/integration --sequence.concurrent=false",
+    "db:generate": "pnpm --filter @cloudhub/server db:generate",
+    "db:migrate": "pnpm --filter @cloudhub/server db:migrate",
+    "db:migrate:deploy": "pnpm --filter @cloudhub/server db:migrate:deploy",
+    "db:seed": "pnpm --filter @cloudhub/server db:seed"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.4",
+    "eslint": "^9.20.1",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7"
+  }
+}
